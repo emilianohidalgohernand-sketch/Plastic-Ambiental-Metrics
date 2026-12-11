@@ -1,0 +1,349 @@
+#!/usr/bin/env python3
+"""
+Suite de Pruebas v2 - Plastic Trade Portal Ambiental
+====================================================
+Verifica de punta a punta:
+  1. Autenticación (Cookie firmada, HTTP Basic Auth, /api/health público)
+  2. Parser Entradas (`Datos entradas PT` -> Hoja1 sin recálculo)
+  3. Parser Salidas (`PROGRAMA_ENTREGAS` fila 10+, Col L/O estrictas, fórmulas CO2EC/CO2sEC)
+  4. Archivo real `PROGRAMA_ENTREGAS PLASTIC TRADE.xlsx`
+  5. Aislamiento del Modo Demo Excel y simulación
+  6. Filtros globales + 3 gráficas del Dashboard
+  7. Base de Datos (listado, búsqueda, eliminación)
+  8. Generador de Gráficos con IA (fallback inteligente + OpenAI mock)
+  9. Generación de Reporte Ejecutivo PDF + referencia científica RSC Sustainability 2025
+"""
+
+import io
+import os
+import json
+import base64
+import unittest
+from unittest.mock import MagicMock, patch
+
+import openpyxl
+from fastapi.testclient import TestClient
+
+from app import app, create_session_token, SESSION_COOKIE_NAME, storage
+from ingesta_v2 import (
+    extraer_peso_especificacion,
+    validar_piezas_salidas,
+    parse_entradas_excel,
+    parse_salidas_excel,
+)
+from pdf_report import REFERENCIA_CIENTIFICA_TEXTO
+
+
+def crear_excel_entradas_prueba() -> bytes:
+    """Genera un Excel sintético con la estructura exacta de `Datos entradas PT` (Hoja1)."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Hoja1"
+    # Encabezados (Cols A..W -> índices 0..22)
+    headers = [""] * 23
+    headers[0] = "Sitio"
+    headers[1] = "Año"
+    headers[2] = "Residuo"
+    headers[3] = "Mes"
+    headers[4] = "Cantidad"
+    headers[11] = "co2 sin emitir por EC"
+    headers[15] = "Árboles Sin talar por cono"
+    headers[18] = "Energía kW/hr No consumidos por cono"
+    headers[19] = "L agua no consumidos por cono"
+    headers[22] = "L Combustible fósil no consumidos por cono3"
+    ws.append(headers)
+
+    # Fila 2: Quaker Nau - Playo
+    r1 = [None] * 23
+    r1[0], r1[1], r1[2], r1[3], r1[4] = "Quaker Nau", 2026, "Playo", "Enero", 10000.0
+    r1[11], r1[15], r1[18], r1[19], r1[22] = 35.123, 0.0, 0.0, 0.0, 0.0
+    ws.append(r1)
+
+    # Fila 3: Quaker Nau - Cono (valores exactos precalculados que NO deben recalcularse)
+    r2 = [None] * 23
+    r2[0], r2[1], r2[2], r2[3], r2[4] = "Quaker Nau", 2026, "Cono", "Febrero", 2500.0
+    r2[11], r2[15], r2[18], r2[19], r2[22] = 4.995, 42.5, 10500.0, 70000.0, 800.0
+    ws.append(r2)
+
+    # Fila 4: Alpura - Cartón
+    r3 = [None] * 23
+    r3[0], r3[1], r3[2], r3[3], r3[4] = "Alpura", 2026, "Cartón", "Enero", 5000.0
+    r3[11], r3[15], r3[18], r3[19], r3[22] = 4.26, 85.0, 21000.0, 140000.0, 1600.0
+    ws.append(r3)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def crear_excel_salidas_prueba() -> bytes:
+    """Genera un Excel sintético `PROGRAMA_ENTREGAS` (headers fila 9, datos fila 10+) con casos válidos y descartes."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "PROGRAMA_ENTREGAS"
+
+    for _ in range(8):
+        ws.append([])
+    # Fila 9: encabezados
+    hdr = [""] * 16
+    hdr[4] = "FECHA ENTREGA"
+    hdr[5] = "COD CLIENTE"
+    hdr[6] = "CLIENTE"
+    hdr[11] = "ESPECIFICACIÓN"
+    hdr[14] = "PZ"
+    ws.append(hdr)
+
+    def _row(fecha, f_col, g_col, l_col, o_col):
+        r = [None] * 16
+        r[4] = fecha
+        r[5] = f_col
+        r[6] = g_col
+        r[11] = l_col
+        r[14] = o_col
+        return r
+
+    # Fila 10 (VÁLIDA): "18 60 1.5" -> peso 1.5, pz 1000 -> total_kg = 1500
+    ws.append(_row("2026-01-15", "CPLT1", "Quaker Nau", "18 60 1.5", 1000))
+    # Fila 11 (VÁLIDA): "18 70 1.2 KG" -> peso 1.2, pz 500 -> total_kg = 600, fallback a Col F cuando G=#N/A
+    ws.append(_row("2026-02-20", "CPLT19", "#N/A", "18 70 1.2 KG", 500))
+    # Fila 12 (VÁLIDA): "5 80 .4 KG " -> peso 0.4, pz 250 -> total_kg = 100
+    ws.append(_row("2026-03-10", "CPLT71", "CONDUMEX", "5 80 .4 KG ", 250))
+    # Fila 13 (DESCARTAR): O contiene #REF!
+    ws.append(_row("2026-01-16", "CPLT2", "VALEO", "18 60 1.5 KG", "#REF!"))
+    # Fila 14 (DESCARTAR): O contiene REF
+    ws.append(_row("2026-01-17", "CPLT2", "VALEO", "18 60 1.5 KG", "REF"))
+    # Fila 15 (DESCARTAR): O <= 0
+    ws.append(_row("2026-01-18", "CPLT2", "VALEO", "18 60 1.5 KG", 0))
+    # Fila 16 (DESCARTAR): O vacía
+    ws.append(_row("2026-01-19", "CPLT2", "VALEO", "18 60 1.5 KG", None))
+    # Fila 17 (DESCARTAR): L solo frase/texto sin número
+    ws.append(_row("2026-01-20", "CPLT3", "OFFICE DEPOT", "CARRITO PORTA ROLLO DE FLEJE", 50))
+    # Fila 18 (DESCARTAR): L vacía
+    ws.append(_row("2026-01-21", "CPLT3", "OFFICE DEPOT", "", 50))
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+class TestPlasticTradeV2(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(app)
+        self.client.cookies.set(SESSION_COOKIE_NAME, create_session_token("admin"))
+        storage.clear_demo()
+
+    def test_01_auth_and_public_health(self):
+        anon = TestClient(app)
+        # /api/health debe ser público
+        res_h = anon.get("/api/health")
+        self.assertEqual(res_h.status_code, 200)
+        self.assertEqual(res_h.json().get("status"), "online")
+
+        # / sin sesión debe servir login.html
+        res_root = anon.get("/")
+        self.assertEqual(res_root.status_code, 200)
+        self.assertIn("Iniciar Sesión", res_root.text)
+
+        # /api/dashboard sin sesión -> 401
+        self.assertEqual(anon.get("/api/dashboard").status_code, 401)
+        self.assertEqual(anon.get("/api/historico").status_code, 401)
+
+        # Login fallido -> 401
+        self.assertEqual(
+            anon.post("/login", json={"username": "admin", "password": "bad"}).status_code,
+            401,
+        )
+
+        # Login exitoso -> cookie HttpOnly
+        res_ok = anon.post("/login", json={"username": "admin", "password": "PlasticTrade2026!"})
+        self.assertEqual(res_ok.status_code, 200)
+        self.assertIn(SESSION_COOKIE_NAME, anon.cookies)
+        self.assertEqual(anon.get("/api/dashboard").status_code, 200)
+
+        # HTTP Basic Auth
+        basic_client = TestClient(app)
+        b64 = base64.b64encode(b"admin:PlasticTrade2026!").decode("ascii")
+        self.assertEqual(
+            basic_client.get("/api/dashboard", headers={"Authorization": f"Basic {b64}"}).status_code,
+            200,
+        )
+
+        # Logout invalida cookie
+        anon.get("/logout")
+        self.assertEqual(anon.get("/api/dashboard").status_code, 401)
+
+    def test_02_parse_entradas_sin_recalcular(self):
+        raw = crear_excel_entradas_prueba()
+        parsed = parse_entradas_excel(raw, filename="Datos entradas PT.xlsx")
+        self.assertEqual(parsed["hoja"], "Hoja1")
+        self.assertEqual(parsed["validas"], 3)
+
+        cono = next(r for r in parsed["records"] if r["residuo"] == "Cono")
+        self.assertEqual(cono["sitio"], "Quaker Nau")
+        self.assertEqual(cono["anio"], 2026)
+        self.assertEqual(cono["mes"], "Febrero")
+        self.assertEqual(cono["cantidad"], 2500.0)
+        # Deben mantenerse exactamente los valores precalculados del Excel
+        self.assertAlmostEqual(cono["co2_ec"], 4.995, places=4)
+        self.assertAlmostEqual(cono["arboles"], 42.5, places=4)
+        self.assertAlmostEqual(cono["energia_kw"], 10500.0, places=2)
+        self.assertAlmostEqual(cono["agua_l"], 70000.0, places=2)
+        self.assertAlmostEqual(cono["combustible_l"], 800.0, places=2)
+
+    def test_03_parse_salidas_reglas_estrictas(self):
+        # Pruebas unitarias directas de extracción Col L
+        self.assertEqual(extraer_peso_especificacion("18 60 1.5"), 1.5)
+        self.assertEqual(extraer_peso_especificacion("18 70 1.2 KG"), 1.2)
+        self.assertEqual(extraer_peso_especificacion("5 80 .4 KG "), 0.4)
+        self.assertEqual(extraer_peso_especificacion("18 40 1.3 KG (SIN REFUERZO)"), 1.3)
+        self.assertIsNone(extraer_peso_especificacion(""))
+        self.assertIsNone(extraer_peso_especificacion("CARRITO PORTA ROLLO DE FLEJE"))
+        self.assertIsNone(extraer_peso_especificacion("SOLO TEXTO"))
+        self.assertIsNone(validar_piezas_salidas("#REF!"))
+        self.assertIsNone(validar_piezas_salidas("REF"))
+        self.assertIsNone(validar_piezas_salidas(0))
+        self.assertIsNone(validar_piezas_salidas(-5))
+
+        raw = crear_excel_salidas_prueba()
+        parsed = parse_salidas_excel(raw, filename="PROGRAMA_ENTREGAS.xlsx")
+        self.assertEqual(parsed["validas"], 3)
+        self.assertEqual(parsed["descartadas"], 6)
+        self.assertEqual(parsed["descartadas_pz"], 4)
+        self.assertEqual(parsed["descartadas_especificacion"], 2)
+
+        # Verificar cálculos exactos de fila 10 (1.5 * 1000 = 1500 kg)
+        r0 = parsed["records"][0]
+        self.assertEqual(r0["cliente"], "Quaker Nau")
+        self.assertEqual(r0["mes"], "Enero")
+        self.assertAlmostEqual(r0["total_kg"], 1500.0, places=4)
+        self.assertAlmostEqual(r0["ton_co2_ec"], (1500.0 * 0.8) / 1000.0, places=6)
+        self.assertAlmostEqual(r0["ton_co2_sec"], (1500.0 * 1.997) / 1000.0, places=6)
+        self.assertAlmostEqual(
+            r0["ton_co2_sin_emitir"],
+            ((1500.0 * 1.997) / 1000.0) - ((1500.0 * 0.8) / 1000.0),
+            places=6,
+        )
+
+        # Fallback Col F cuando Col G es #N/A
+        self.assertEqual(parsed["records"][1]["cliente"], "CPLT19")
+
+    def test_04_parse_archivo_real_programa_entregas(self):
+        real_path = os.path.join("Documentos de prueba", "Facturación", "PROGRAMA_ENTREGAS PLASTIC TRADE.xlsx")
+        if os.path.exists(real_path):
+            parsed = parse_salidas_excel(real_path, filename="PROGRAMA_ENTREGAS PLASTIC TRADE.xlsx")
+            self.assertEqual(parsed["hoja"], "PROGRAMA_ENTREGAS")
+            self.assertGreater(parsed["validas"], 1500)
+            self.assertGreater(parsed["descartadas"], 100)
+            for rec in parsed["records"][:20]:
+                self.assertGreater(rec["total_kg"], 0)
+                self.assertGreater(rec["ton_co2_sin_emitir"], 0)
+
+    def test_05_demo_mode_uploads_filters_and_db_crud(self):
+        # Subir Entradas y Salidas en Modo Demo
+        res_e = self.client.post(
+            "/api/upload/entradas",
+            files={"file": ("Datos entradas PT.xlsx", crear_excel_entradas_prueba(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            data={"demo": "true"},
+        )
+        self.assertEqual(res_e.status_code, 200)
+        self.assertEqual(res_e.json()["validas"], 3)
+        self.assertEqual(res_e.json()["storage"], "demo")
+
+        res_s = self.client.post(
+            "/api/upload/salidas",
+            files={"file": ("PROGRAMA_ENTREGAS.xlsx", crear_excel_salidas_prueba(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            data={"demo": "true"},
+        )
+        self.assertEqual(res_s.status_code, 200)
+        self.assertEqual(res_s.json()["validas"], 3)
+
+        # Dashboard completo en Demo
+        dash = self.client.get("/api/dashboard?demo=true").json()
+        self.assertAlmostEqual(dash["entradas"]["cantidad_total"], 17500.0, places=2)
+        self.assertAlmostEqual(dash["salidas"]["total_kg"], 2200.0, places=2)
+        self.assertTrue(len(dash["graficas"]["desempeno_sitios"]["labels"]) >= 2)
+        self.assertEqual(len(dash["graficas"]["evolucion_mensual"]["labels"]), 12)
+        self.assertEqual(len(dash["graficas"]["distribucion_residuos"]["labels"]), 3)
+
+        # Filtros simultáneos (Sitio=Quaker Nau, Residuo=Cono)
+        dash_f = self.client.get("/api/dashboard?demo=true&sitio=Quaker%20Nau&residuo=Cono").json()
+        self.assertEqual(dash_f["entradas"]["registros"], 1)
+        self.assertAlmostEqual(dash_f["entradas"]["arboles"], 42.5, places=2)
+        self.assertEqual(dash_f["salidas"]["registros"], 1)
+
+        # Base de Datos: listar, buscar y eliminar
+        db_ent = self.client.get("/api/registros/entradas?demo=true&q=Quaker").json()
+        self.assertEqual(db_ent["total"], 2)
+        del_id = db_ent["registros"][0]["id"]
+        res_del = self.client.delete(f"/api/registros/entradas/{del_id}?demo=true")
+        self.assertEqual(res_del.status_code, 200)
+        db_after = self.client.get("/api/registros/entradas?demo=true&q=Quaker").json()
+        self.assertEqual(db_after["total"], 1)
+
+    def test_06_ai_chart_fallback_and_openai_mock(self):
+        # Cargar simulación demo
+        self.assertEqual(self.client.post("/api/demo/simular").status_code, 200)
+
+        # Fallback local sin OpenAI
+        with patch("app.openai_client", None):
+            res = self.client.post(
+                "/api/ai/chart",
+                json={"prompt": "Compara el CO2 evitado de Playo vs Cono en Quaker Nau", "demo": True},
+            )
+            self.assertEqual(res.status_code, 200)
+            chart = res.json()["chart"]
+            self.assertEqual(chart["engine"], "analitico_local")
+            self.assertIn("Quaker Nau", chart["title"])
+            self.assertIn("Playo", chart["labels"])
+            self.assertIn("Cono", chart["labels"])
+
+        # OpenAI mockeado
+        fake_chart = {
+            "type": "bar",
+            "title": "Playo vs Cono en Quaker Nau",
+            "subtitle": "Comparativa IA",
+            "y_label": "tCO2e",
+            "labels": ["Playo", "Cono"],
+            "datasets": [{"label": "CO2e Evitado", "data": [216.65, 11.14], "backgroundColor": ["#0088D6", "#78BE20"]}],
+            "insight": "Playo aporta la mayor mitigación de CO2e en Quaker Nau.",
+        }
+        mock_ai = MagicMock()
+        mock_ai.chat.completions.create.return_value = MagicMock(
+            choices=[MagicMock(message=MagicMock(content=json.dumps(fake_chart)))]
+        )
+        with patch("app.openai_client", mock_ai):
+            res_ai = self.client.post(
+                "/api/ai/chart",
+                json={"prompt": "Compara Playo vs Cono en Quaker Nau", "demo": True},
+            )
+            self.assertEqual(res_ai.status_code, 200)
+            self.assertEqual(res_ai.json()["chart"]["engine"], "openai_gpt4o_mini")
+
+    def test_07_pdf_report_with_scientific_reference(self):
+        self.assertEqual(self.client.post("/api/demo/simular").status_code, 200)
+        # 1x1 PNG blanco en base64 para probar incrustación de gráfica
+        png_1x1 = (
+            "data:image/png;base64,"
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC"
+        )
+        res = self.client.post(
+            "/api/reporte/pdf",
+            json={
+                "sitio": "Quaker Nau",
+                "mes": "Enero",
+                "residuo": "Playo",
+                "demo": True,
+                "charts": {"chart_sitios": png_1x1},
+            },
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.headers.get("content-type"), "application/pdf")
+        self.assertTrue(res.content.startswith(b"%PDF-"))
+        self.assertGreater(len(res.content), 2000)
+        # Verificar texto de referencia científica presente en módulo PDF
+        self.assertIn("RSC Sustainability, 2025, 3, 3166", REFERENCIA_CIENTIFICA_TEXTO)
+        self.assertIn("10.1039/d5su00284b", REFERENCIA_CIENTIFICA_TEXTO)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
