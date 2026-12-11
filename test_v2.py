@@ -89,25 +89,27 @@ def crear_excel_salidas_prueba() -> bytes:
     hdr[4] = "FECHA ENTREGA"
     hdr[5] = "COD CLIENTE"
     hdr[6] = "CLIENTE"
+    hdr[7] = "OC"
     hdr[11] = "ESPECIFICACIÓN"
     hdr[14] = "PZ"
     ws.append(hdr)
 
-    def _row(fecha, f_col, g_col, l_col, o_col):
+    def _row(fecha, f_col, g_col, l_col, o_col, h_col=None):
         r = [None] * 16
         r[4] = fecha
         r[5] = f_col
         r[6] = g_col
+        r[7] = h_col
         r[11] = l_col
         r[14] = o_col
         return r
 
-    # Fila 10 (VÁLIDA): "18 60 1.5" -> peso 1.5, pz 1000 -> total_kg = 1500
-    ws.append(_row("2026-01-15", "CPLT1", "Quaker Nau", "18 60 1.5", 1000))
-    # Fila 11 (VÁLIDA): "18 70 1.2 KG" -> peso 1.2, pz 500 -> total_kg = 600, fallback a Col F cuando G=#N/A
-    ws.append(_row("2026-02-20", "CPLT19", "#N/A", "18 70 1.2 KG", 500))
-    # Fila 12 (VÁLIDA): "5 80 .4 KG " -> peso 0.4, pz 250 -> total_kg = 100
-    ws.append(_row("2026-03-10", "CPLT71", "CONDUMEX", "5 80 .4 KG ", 250))
+    # Fila 10 (VÁLIDA): "18 60 1.5" -> peso 1.5, pz 1000 -> total_kg = 1500, OC numérico 509614
+    ws.append(_row("2026-01-15", "CPLT1", "Quaker Nau", "18 60 1.5", 1000, h_col=509614))
+    # Fila 11 (VÁLIDA): "18 70 1.2 KG" -> peso 1.2, pz 500 -> total_kg = 600, fallback a Col F cuando G=#N/A, OC='NA' -> ''
+    ws.append(_row("2026-02-20", "CPLT19", "#N/A", "18 70 1.2 KG", 500, h_col="NA"))
+    # Fila 12 (VÁLIDA): "5 80 .4 KG " -> peso 0.4, pz 250 -> total_kg = 100, OC=None -> ''
+    ws.append(_row("2026-03-10", "CPLT71", "CONDUMEX", "5 80 .4 KG ", 250, h_col=None))
     # Fila 13 (DESCARTAR): O contiene #REF!
     ws.append(_row("2026-01-16", "CPLT2", "VALEO", "18 60 1.5 KG", "#REF!"))
     # Fila 14 (DESCARTAR): O contiene REF
@@ -184,11 +186,11 @@ class TestPlasticTradeV2(unittest.TestCase):
         self.assertEqual(cono["mes"], "Febrero")
         self.assertEqual(cono["cantidad"], 2500.0)
         # Deben mantenerse exactamente los valores precalculados del Excel
-        self.assertAlmostEqual(cono["co2_ec"], 4.995, places=4)
-        self.assertAlmostEqual(cono["arboles"], 42.5, places=4)
-        self.assertAlmostEqual(cono["energia_kw"], 10500.0, places=2)
-        self.assertAlmostEqual(cono["agua_l"], 70000.0, places=2)
-        self.assertAlmostEqual(cono["combustible_l"], 800.0, places=2)
+        self.assertAlmostEqual(cono["co2_sin_emitir_ec"], 4.995, places=4)
+        self.assertAlmostEqual(cono["arboles_sin_talar_cono"], 42.5, places=4)
+        self.assertAlmostEqual(cono["energia_kwh_cono"], 10500.0, places=2)
+        self.assertAlmostEqual(cono["agua_litros_cono"], 70000.0, places=2)
+        self.assertAlmostEqual(cono["combustible_litros_cono"], 800.0, places=2)
 
     def test_03_parse_salidas_reglas_estrictas(self):
         # Pruebas unitarias directas de extracción Col L
@@ -211,9 +213,11 @@ class TestPlasticTradeV2(unittest.TestCase):
         self.assertEqual(parsed["descartadas_pz"], 4)
         self.assertEqual(parsed["descartadas_especificacion"], 2)
 
-        # Verificar cálculos exactos de fila 10 (1.5 * 1000 = 1500 kg)
+        # Verificar cálculos exactos de fila 10 (1.5 * 1000 = 1500 kg) y OC normalizada
         r0 = parsed["records"][0]
-        self.assertEqual(r0["cliente"], "Quaker Nau")
+        self.assertEqual(r0["sitio_cliente"], "Quaker Nau")
+        self.assertEqual(r0["orden_compra"], "509614")
+        self.assertEqual(r0["especificacion_raw"], "18 60 1.5")
         self.assertEqual(r0["mes"], "Enero")
         self.assertAlmostEqual(r0["total_kg"], 1500.0, places=4)
         self.assertAlmostEqual(r0["ton_co2_ec"], (1500.0 * 0.8) / 1000.0, places=6)
@@ -224,8 +228,10 @@ class TestPlasticTradeV2(unittest.TestCase):
             places=6,
         )
 
-        # Fallback Col F cuando Col G es #N/A
-        self.assertEqual(parsed["records"][1]["cliente"], "CPLT19")
+        # Fallback Col F cuando Col G es #N/A y OC 'NA' -> ""
+        self.assertEqual(parsed["records"][1]["sitio_cliente"], "CPLT19")
+        self.assertEqual(parsed["records"][1]["orden_compra"], "")
+        self.assertEqual(parsed["records"][2]["orden_compra"], "")
 
     def test_04_parse_archivo_real_programa_entregas(self):
         real_path = os.path.join("Documentos de prueba", "Facturación", "PROGRAMA_ENTREGAS PLASTIC TRADE.xlsx")
@@ -398,6 +404,70 @@ class TestPlasticTradeV2(unittest.TestCase):
         self.assertEqual(res_pdf.headers.get("content-type"), "application/pdf")
         self.assertTrue(res_pdf.content.startswith(b"%PDF-"))
         self.assertGreater(len(res_pdf.content), 2500)
+
+    def test_09_deduplicacion_entradas_y_salidas(self):
+        """Valida deduplicación contra BD existente y duplicados internos en Entradas y Salidas."""
+        # 1. Entradas: Excel con 1 duplicado interno (3 filas -> 2 únicas, 1 duplicado interno)
+        wb_ent = openpyxl.Workbook()
+        ws = wb_ent.active
+        ws.title = "Hoja1"
+        headers = [""] * 23
+        headers[0], headers[1], headers[2], headers[3], headers[4] = "Sitio", "Año", "Residuo", "Mes", "Cantidad"
+        headers[11] = "co2 sin emitir por EC"
+        ws.append(headers)
+        r1 = [None] * 23
+        r1[0], r1[1], r1[2], r1[3], r1[4], r1[11] = "Quaker Nau", 2026, "Playo", "Enero", 1000.0, 3.5
+        r1_dup = [None] * 23
+        r1_dup[0], r1_dup[1], r1_dup[2], r1_dup[3], r1_dup[4], r1_dup[11] = " quaker nau ", 2026, "PLAYO", "enero", 1000.0, 3.5
+        r2 = [None] * 23
+        r2[0], r2[1], r2[2], r2[3], r2[4], r2[11] = "Alpura", 2026, "Cono", "Febrero", 500.0, 0.599
+        ws.append(r1)
+        ws.append(r1_dup)
+        ws.append(r2)
+        buf_ent = io.BytesIO()
+        wb_ent.save(buf_ent)
+        raw_ent = buf_ent.getvalue()
+
+        # Primera carga de Entradas
+        res1 = self.client.post(
+            "/api/upload/entradas",
+            files={"file": ("entradas.xlsx", raw_ent, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            data={"demo": "true"},
+        ).json()
+        self.assertEqual(res1["insertados"], 2)
+        self.assertEqual(res1["duplicados_omitidos"], 1)
+
+        # Re-subir exactamente el mismo archivo -> 0 nuevos, 3 duplicados omitidos
+        res2 = self.client.post(
+            "/api/upload/entradas",
+            files={"file": ("entradas.xlsx", raw_ent, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            data={"demo": "true"},
+        ).json()
+        self.assertEqual(res2["insertados"], 0)
+        self.assertEqual(res2["duplicados_omitidos"], 3)
+
+        # 2. Salidas: Primera carga del Excel de prueba (3 válidas, 6 descartadas por regla)
+        raw_sal = crear_excel_salidas_prueba()
+        sal1 = self.client.post(
+            "/api/upload/salidas",
+            files={"file": ("salidas.xlsx", raw_sal, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            data={"demo": "true"},
+        ).json()
+        self.assertEqual(sal1["insertados"], 3)
+        self.assertEqual(sal1["duplicados_omitidos"], 0)
+        self.assertEqual(sal1["descartados_regla"], 6)
+
+        # Re-subir el mismo archivo de Salidas -> 0 nuevos, 3 duplicados omitidos, 6 descartados por regla
+        sal2 = self.client.post(
+            "/api/upload/salidas",
+            files={"file": ("salidas.xlsx", raw_sal, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            data={"demo": "true"},
+        ).json()
+        self.assertEqual(sal2["insertados"], 0)
+        self.assertEqual(sal2["duplicados_omitidos"], 3)
+        self.assertEqual(sal2["descartados_regla"], 6)
+        self.assertIn("0 registros nuevos guardados", sal2["mensaje"])
+        self.assertIn("3 duplicados omitidos", sal2["mensaje"])
 
 
 if __name__ == "__main__":

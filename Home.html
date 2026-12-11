@@ -829,6 +829,10 @@
     // =====================================================
     // CARGA DE ARCHIVOS EXCEL (ENTRADAS Y SALIDAS)
     // =====================================================
+    function duplicadosTexto(n) {
+      return `${n} ${n === 1 ? 'duplicado omitido' : 'duplicados omitidos'}`;
+    }
+
     async function handleFileUpload(file, tipo, forceDemo = null) {
       if (!file) return;
       const useDemo = forceDemo !== null ? forceDemo : isDemoMode;
@@ -846,9 +850,18 @@
         if (!res.ok) throw new Error(data.detail || 'Error al procesar archivo');
 
         const destino = useDemo ? 'Modo Demo' : (data.storage === 'supabase' ? 'Supabase' : 'Caché Local');
-        const extra = tipo === 'salidas' ? ` (${data.descartadas} filas descartadas por regla estricta)` : '';
-        if (statusEl) statusEl.textContent = `✓ ${data.archivo}: ${data.validas} registros cargados en ${destino}${extra}`;
-        showToast(`Archivo ${data.archivo} procesado: ${data.validas} filas válidas en ${destino}.`, 'success');
+        const insertados = Number(data.insertados ?? data.guardadas ?? 0);
+        const dupes = Number(data.duplicados_omitidos ?? 0);
+        const descartados = Number(data.descartados_regla ?? data.descartadas ?? 0);
+
+        let resumen = `Carga completada: ${insertados} registros nuevos guardados, ${duplicadosTexto(dupes)}`;
+        if (tipo === 'salidas' && descartados > 0) {
+          resumen += `, ${descartados} descartados por regla`;
+        }
+        if (statusEl) {
+          statusEl.textContent = `✓ ${data.archivo} (${destino}): ${insertados} nuevos, ${dupes} duplicados omitidos` + (tipo === 'salidas' && descartados > 0 ? `, ${descartados} descartados` : '');
+        }
+        showToast(resumen, insertados > 0 ? 'success' : 'warning');
         await loadDashboard();
         if (currentSection === 'database') await loadDatabaseTable();
       } catch (err) {
@@ -1255,11 +1268,11 @@
           <td class="px-3 py-2.5">${r.mes || ''}</td>
           <td class="px-3 py-2.5"><span class="px-2 py-0.5 rounded-full bg-pt-blueLight text-pt-blue font-bold text-[11px]">${r.residuo || ''}</span></td>
           <td class="px-3 py-2.5 text-right font-semibold">${fmt(r.cantidad, 2)}</td>
-          <td class="px-3 py-2.5 text-right font-bold text-pt-blue">${fmt(r.co2_ec, 3)}</td>
-          <td class="px-3 py-2.5 text-right">${fmt(r.arboles, 2)}</td>
-          <td class="px-3 py-2.5 text-right">${fmt(r.energia_kw, 1)}</td>
-          <td class="px-3 py-2.5 text-right">${fmt(r.agua_l, 1)}</td>
-          <td class="px-3 py-2.5 text-right">${fmt(r.combustible_l, 1)}</td>
+          <td class="px-3 py-2.5 text-right font-bold text-pt-blue">${fmt(r.co2_sin_emitir_ec ?? r.co2_ec, 3)}</td>
+          <td class="px-3 py-2.5 text-right">${fmt(r.arboles_sin_talar_cono ?? r.arboles, 2)}</td>
+          <td class="px-3 py-2.5 text-right">${fmt(r.energia_kwh_cono ?? r.energia_kw, 1)}</td>
+          <td class="px-3 py-2.5 text-right">${fmt(r.agua_litros_cono ?? r.agua_l, 1)}</td>
+          <td class="px-3 py-2.5 text-right">${fmt(r.combustible_litros_cono ?? r.combustible_l, 1)}</td>
           <td class="px-3 py-2.5 text-center">
             <button onclick="deleteDbRecord('entradas', ${r.id})" class="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 cursor-pointer" title="Eliminar registro">
               <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
@@ -1269,22 +1282,23 @@
       } else {
         thead.innerHTML = `<tr>
           <th class="px-3 py-3">ID</th><th class="px-3 py-3">Fecha</th><th class="px-3 py-3">Mes</th>
-          <th class="px-3 py-3">Cliente / Sitio</th><th class="px-3 py-3">Especificación (L)</th>
+          <th class="px-3 py-3">Cliente / Sitio</th><th class="px-3 py-3">OC</th><th class="px-3 py-3">Especificación (L)</th>
           <th class="px-3 py-3 text-right">Peso Unit.</th><th class="px-3 py-3 text-right">PZ (O)</th>
           <th class="px-3 py-3 text-right">Total kg</th><th class="px-3 py-3 text-right">tCO₂ EC</th>
           <th class="px-3 py-3 text-right">tCO₂ sEC</th><th class="px-3 py-3 text-right">tCO₂ Evitado</th>
           <th class="px-3 py-3 text-center">Acción</th>
         </tr>`;
         if (!data.registros.length) {
-          tbody.innerHTML = `<tr><td colspan="12" class="px-4 py-8 text-center text-slate-400 font-medium">Sin registros en salidas_ambientales.</td></tr>`;
+          tbody.innerHTML = `<tr><td colspan="13" class="px-4 py-8 text-center text-slate-400 font-medium">Sin registros en salidas_ambientales.</td></tr>`;
           return;
         }
         tbody.innerHTML = data.registros.map(r => `<tr class="hover:bg-slate-50/80">
           <td class="px-3 py-2.5 text-slate-400 font-mono">#${r.id ?? '-'}</td>
-          <td class="px-3 py-2.5">${r.fecha || '-'}</td>
+          <td class="px-3 py-2.5">${r.fecha_entrega || r.fecha || '-'}</td>
           <td class="px-3 py-2.5">${r.mes || ''}</td>
-          <td class="px-3 py-2.5 font-bold text-pt-dark">${r.cliente || ''}</td>
-          <td class="px-3 py-2.5 font-mono text-[11px] text-slate-500">${r.especificacion || ''}</td>
+          <td class="px-3 py-2.5 font-bold text-pt-dark">${r.sitio_cliente || r.cliente || ''}</td>
+          <td class="px-3 py-2.5 font-mono text-[11px] text-slate-600">${r.orden_compra || '-'}</td>
+          <td class="px-3 py-2.5 font-mono text-[11px] text-slate-500">${r.especificacion_raw || r.especificacion || ''}</td>
           <td class="px-3 py-2.5 text-right">${fmt(r.peso_unitario_kg, 2)} kg</td>
           <td class="px-3 py-2.5 text-right">${fmt(r.piezas, 0)}</td>
           <td class="px-3 py-2.5 text-right font-semibold">${fmt(r.total_kg, 2)}</td>

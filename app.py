@@ -29,6 +29,8 @@ import openai
 
 from ingesta_v2 import (
     MESES_ORDEN,
+    build_entrada_dedup_key,
+    build_salida_dedup_key,
     generar_datos_demo,
     parse_entradas_excel,
     parse_salidas_excel,
@@ -302,65 +304,128 @@ class StorageManager:
                     self.supabase_tables_ready[table_name] = False
         return list(self._local_data.get(table_name, []))
 
+    def insert_deduplicated(
+        self,
+        table_name: str,
+        records: List[Dict[str, Any]],
+        demo: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        Deduplica registros contra la BD existente (Supabase / Demo / Local) y contra
+        repeticiones internas del mismo archivo antes de insertar únicamente los nuevos.
+        Usa `upsert(..., ignore_duplicates=True)` como respaldo adicional en Supabase.
+        """
+        if not records:
+            return {
+                "insertados": 0,
+                "duplicados_omitidos": 0,
+                "storage": "demo" if demo else ("supabase" if (self.client and self.supabase_tables_ready.get(table_name)) else "local_fallback"),
+            }
+
+        if table_name == "entradas_ambientales":
+            key_fn = build_entrada_dedup_key
+            conflict_cols = "sitio,anio,residuo,mes,cantidad"
+        elif table_name == "salidas_ambientales":
+            key_fn = build_salida_dedup_key
+            conflict_cols = "fecha_entrega,sitio_cliente,orden_compra,especificacion_raw,piezas"
+        else:
+            raise ValueError(f"Tabla no soportada: {table_name}")
+
+        # 1. Consultar registros existentes en el almacén activo
+        if not demo and self.client and not self.supabase_tables_ready.get(table_name):
+            self.check_supabase_tables()
+
+        existing_rows = self.get_records(table_name, demo=demo)
+        existing_keys = {key_fn(r) for r in existing_rows}
+
+        # 2. Filtrar duplicados (contra BD existente y dentro del mismo archivo Excel)
+        nuevos_registros: List[Dict[str, Any]] = []
+        duplicados_omitidos = 0
+        for rec in records:
+            k = key_fn(rec)
+            if k in existing_keys:
+                duplicados_omitidos += 1
+                continue
+            existing_keys.add(k)
+            nuevos_registros.append(dict(rec))
+
+        # 3. Si no hay registros nuevos, terminar sin error
+        if not nuevos_registros:
+            storage_used = "demo" if demo else (
+                "supabase" if (self.client and self.supabase_tables_ready.get(table_name)) else "local_fallback"
+            )
+            return {
+                "insertados": 0,
+                "duplicados_omitidos": duplicados_omitidos,
+                "storage": storage_used,
+            }
+
+        # 4. Guardar únicamente los nuevos registros
+        if demo:
+            for rec in nuevos_registros:
+                rec["id"] = self._next_demo_id
+                self._next_demo_id += 1
+                self.demo_data[table_name].append(rec)
+            return {
+                "insertados": len(nuevos_registros),
+                "duplicados_omitidos": duplicados_omitidos,
+                "storage": "demo",
+            }
+
+        if self.client and self.supabase_tables_ready.get(table_name):
+            try:
+                batch_size = 200
+                total_inserted = 0
+                for i in range(0, len(nuevos_registros), batch_size):
+                    batch = nuevos_registros[i: i + batch_size]
+                    try:
+                        res = (
+                            self.client.table(table_name)
+                            .upsert(batch, on_conflict=conflict_cols, ignore_duplicates=True)
+                            .execute()
+                        )
+                        total_inserted += len(res.data) if res.data is not None else len(batch)
+                    except Exception as e_upsert:
+                        # Si la tabla en Postgres aún no tiene el índice UNIQUE compuesto (42P10),
+                        # insertar directamente ya que las llaves fueron deduplicadas contra Supabase
+                        if "42P10" in str(e_upsert) or "no unique or exclusion constraint" in str(e_upsert).lower():
+                            res = self.client.table(table_name).insert(batch).execute()
+                            total_inserted += len(res.data) if res.data is not None else len(batch)
+                        else:
+                            raise
+                return {
+                    "insertados": total_inserted,
+                    "duplicados_omitidos": duplicados_omitidos,
+                    "storage": "supabase",
+                }
+            except Exception as e:
+                print(f"[AVISO] Error insertando en Supabase ({table_name}): {e}")
+                if "PGRST205" in str(e):
+                    self.supabase_tables_ready[table_name] = False
+
+        # Fallback local persistente
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        for rec in nuevos_registros:
+            rec["id"] = self._next_local_id
+            self._next_local_id += 1
+            rec.setdefault("created_at", now_iso)
+            self._local_data[table_name].append(rec)
+        self._save_local()
+        return {
+            "insertados": len(nuevos_registros),
+            "duplicados_omitidos": duplicados_omitidos,
+            "storage": "local_fallback",
+        }
+
     def upsert_records(
         self,
         table_name: str,
         records: List[Dict[str, Any]],
         demo: bool = False,
     ) -> Dict[str, Any]:
-        if not records:
-            return {"inserted": 0, "storage": "demo" if demo else "none"}
-
-        if demo:
-            existing_by_key = {r["clave_unica"]: r for r in self.demo_data[table_name] if r.get("clave_unica")}
-            for rec in records:
-                row = dict(rec)
-                key = row.get("clave_unica")
-                if key and key in existing_by_key:
-                    row["id"] = existing_by_key[key]["id"]
-                    existing_by_key[key] = row
-                else:
-                    row["id"] = self._next_demo_id
-                    self._next_demo_id += 1
-                    existing_by_key[key or str(row["id"])] = row
-            self.demo_data[table_name] = list(existing_by_key.values())
-            return {"inserted": len(records), "storage": "demo"}
-
-        # Intentar guardar en Supabase si está conectado
-        if self.client:
-            if not self.supabase_tables_ready.get(table_name):
-                self.check_supabase_tables()
-            if self.supabase_tables_ready.get(table_name):
-                try:
-                    # Deduplicar por clave_unica en memoria antes del lote
-                    dedup = {r["clave_unica"]: r for r in records if r.get("clave_unica")}
-                    unique_rows = list(dedup.values())
-                    batch_size = 200
-                    for i in range(0, len(unique_rows), batch_size):
-                        batch = unique_rows[i: i + batch_size]
-                        self.client.table(table_name).upsert(batch, on_conflict="clave_unica").execute()
-                    return {"inserted": len(unique_rows), "storage": "supabase"}
-                except Exception as e:
-                    print(f"[AVISO] Error insertando en Supabase ({table_name}): {e}")
-                    if "PGRST205" in str(e):
-                        self.supabase_tables_ready[table_name] = False
-
-        # Fallback local persistente (no bloquea al usuario si falta correr el SQL en Supabase)
-        existing_by_key = {r["clave_unica"]: r for r in self._local_data[table_name] if r.get("clave_unica")}
-        for rec in records:
-            row = dict(rec)
-            row.setdefault("creado_en", datetime.datetime.now(datetime.timezone.utc).isoformat())
-            key = row.get("clave_unica")
-            if key and key in existing_by_key:
-                row["id"] = existing_by_key[key]["id"]
-                existing_by_key[key] = row
-            else:
-                row["id"] = self._next_local_id
-                self._next_local_id += 1
-                existing_by_key[key or str(row["id"])] = row
-        self._local_data[table_name] = list(existing_by_key.values())
-        self._save_local()
-        return {"inserted": len(records), "storage": "local_fallback"}
+        res = self.insert_deduplicated(table_name, records, demo=demo)
+        res["inserted"] = res["insertados"]
+        return res
 
     def delete_record(self, table_name: str, record_id: int, demo: bool = False) -> bool:
         if demo:
@@ -423,6 +488,38 @@ def _norm_cmp(val: Optional[str]) -> str:
     return s.lower()
 
 
+def _ent_co2(r: Dict[str, Any]) -> float:
+    return float(r.get("co2_sin_emitir_ec") if r.get("co2_sin_emitir_ec") is not None else (r.get("co2_ec") or 0))
+
+
+def _ent_arboles(r: Dict[str, Any]) -> float:
+    return float(r.get("arboles_sin_talar_cono") if r.get("arboles_sin_talar_cono") is not None else (r.get("arboles") or 0))
+
+
+def _ent_energia(r: Dict[str, Any]) -> float:
+    return float(r.get("energia_kwh_cono") if r.get("energia_kwh_cono") is not None else (r.get("energia_kw") or 0))
+
+
+def _ent_agua(r: Dict[str, Any]) -> float:
+    return float(r.get("agua_litros_cono") if r.get("agua_litros_cono") is not None else (r.get("agua_l") or 0))
+
+
+def _ent_combustible(r: Dict[str, Any]) -> float:
+    return float(r.get("combustible_litros_cono") if r.get("combustible_litros_cono") is not None else (r.get("combustible_l") or 0))
+
+
+def _sal_cliente(r: Dict[str, Any]) -> str:
+    return str(r.get("sitio_cliente") or r.get("cliente") or "Sin Cliente").strip()
+
+
+def _sal_fecha(r: Dict[str, Any]) -> str:
+    return str(r.get("fecha_entrega") or r.get("fecha") or "").strip()
+
+
+def _sal_spec(r: Dict[str, Any]) -> str:
+    return str(r.get("especificacion_raw") or r.get("especificacion") or "").strip()
+
+
 def filtrar_registros(
     entradas: List[Dict[str, Any]],
     salidas: List[Dict[str, Any]],
@@ -446,7 +543,7 @@ def filtrar_registros(
 
     sal_f = []
     for r in salidas:
-        if f_sitio and f_sitio != "todos" and _norm_cmp(r.get("cliente")) != f_sitio:
+        if f_sitio and f_sitio != "todos" and _norm_cmp(_sal_cliente(r)) != f_sitio:
             continue
         if f_mes and f_mes != "todos" and _norm_cmp(r.get("mes")) != f_mes:
             continue
@@ -476,8 +573,9 @@ def build_dashboard_payload(
         if r.get("residuo"):
             residuos_set.add(str(r["residuo"]).strip())
     for r in all_sal:
-        if r.get("cliente"):
-            sitios_set.add(str(r["cliente"]).strip())
+        cli = _sal_cliente(r)
+        if cli and cli != "Sin Cliente":
+            sitios_set.add(cli)
         if r.get("mes"):
             meses_set.add(str(r["mes"]).strip())
 
@@ -492,7 +590,7 @@ def build_dashboard_payload(
     for r in ent_f:
         s_name = str(r.get("sitio") or "Sin Sitio").strip()
         slot = ent_sitio_agg.setdefault(s_name, {"co2_ec": 0.0, "cantidad": 0.0})
-        slot["co2_ec"] += float(r.get("co2_ec") or 0)
+        slot["co2_ec"] += _ent_co2(r)
         slot["cantidad"] += float(r.get("cantidad") or 0)
 
     top3_raw = sorted(
@@ -514,11 +612,11 @@ def build_dashboard_payload(
 
     kpi_ent = {
         "cantidad_total": round(sum(float(r.get("cantidad") or 0) for r in ent_f), 2),
-        "co2_ec": round(sum(float(r.get("co2_ec") or 0) for r in ent_f), 4),
-        "arboles": round(sum(float(r.get("arboles") or 0) for r in ent_f), 2),
-        "energia_kw": round(sum(float(r.get("energia_kw") or 0) for r in ent_f), 2),
-        "agua_l": round(sum(float(r.get("agua_l") or 0) for r in ent_f), 2),
-        "combustible_l": round(sum(float(r.get("combustible_l") or 0) for r in ent_f), 2),
+        "co2_ec": round(sum(_ent_co2(r) for r in ent_f), 4),
+        "arboles": round(sum(_ent_arboles(r) for r in ent_f), 2),
+        "energia_kw": round(sum(_ent_energia(r) for r in ent_f), 2),
+        "agua_l": round(sum(_ent_agua(r) for r in ent_f), 2),
+        "combustible_l": round(sum(_ent_combustible(r) for r in ent_f), 2),
         "registros": len(ent_f),
         "top3_sitios_co2": top3_sitios_co2,
     }
@@ -538,10 +636,10 @@ def build_dashboard_payload(
     for r in ent_f:
         s = str(r.get("sitio") or "Sin Sitio").strip()
         slot = sitio_agg.setdefault(s, {"co2_entradas": 0.0, "co2_salidas": 0.0, "kg_entradas": 0.0, "kg_salidas": 0.0})
-        slot["co2_entradas"] += float(r.get("co2_ec") or 0)
+        slot["co2_entradas"] += _ent_co2(r)
         slot["kg_entradas"] += float(r.get("cantidad") or 0)
     for r in sal_f:
-        c = str(r.get("cliente") or "Sin Cliente").strip()
+        c = _sal_cliente(r)
         slot = sitio_agg.setdefault(c, {"co2_entradas": 0.0, "co2_salidas": 0.0, "kg_entradas": 0.0, "kg_salidas": 0.0})
         slot["co2_salidas"] += float(r.get("ton_co2_sin_emitir") or 0)
         slot["kg_salidas"] += float(r.get("total_kg") or 0)
@@ -568,7 +666,7 @@ def build_dashboard_payload(
     for r in ent_f:
         m = str(r.get("mes") or "")
         if m in mes_agg:
-            mes_agg[m]["co2_entradas"] += float(r.get("co2_ec") or 0)
+            mes_agg[m]["co2_entradas"] += _ent_co2(r)
             mes_agg[m]["kg_entradas"] += float(r.get("cantidad") or 0)
     for r in sal_f:
         m = str(r.get("mes") or "")
@@ -597,7 +695,7 @@ def build_dashboard_payload(
         res_name = str(r.get("residuo") or "Otro").strip()
         slot = res_agg.setdefault(res_name, {"cantidad": 0.0, "co2_ec": 0.0})
         slot["cantidad"] += float(r.get("cantidad") or 0)
-        slot["co2_ec"] += float(r.get("co2_ec") or 0)
+        slot["co2_ec"] += _ent_co2(r)
 
     top_res = sorted(res_agg.items(), key=lambda kv: kv[1]["cantidad"], reverse=True)
     grafica_residuos = {
@@ -645,12 +743,12 @@ def _generar_grafico_ia_fallback(
 
     # 1. Detectar si el prompt nombra explícitamente uno o más sitios/clientes
     sitios_all = list({str(r.get("sitio", "")).strip() for r in ent_f if r.get("sitio")} |
-                      {str(r.get("cliente", "")).strip() for r in sal_f if r.get("cliente")})
+                      {_sal_cliente(r) for r in sal_f if _sal_cliente(r) != "Sin Cliente"})
     sitios_mencionados = [s for s in sitios_all if len(_norm_cmp(s)) >= 3 and _norm_cmp(s) in p_norm]
     if sitios_mencionados:
         m_set = {_norm_cmp(s) for s in sitios_mencionados}
         ent_sub = [r for r in ent_f if _norm_cmp(r.get("sitio")) in m_set]
-        sal_sub = [r for r in sal_f if _norm_cmp(r.get("cliente")) in m_set]
+        sal_sub = [r for r in sal_f if _norm_cmp(_sal_cliente(r)) in m_set]
         scope_label = ", ".join(sitios_mencionados)
     else:
         ent_sub, sal_sub = ent_f, sal_f
@@ -670,22 +768,28 @@ def _generar_grafico_ia_fallback(
         chart_type = "line"
 
     # 4. Detectar métrica objetivo
-    metric_field = "co2_ec"
+    metric_fn = _ent_co2
+    metric_is_co2 = True
     metric_label = "CO₂e Sin Emitir por EC"
     if any(w in p_norm for w in ("arbol", "arboles")):
-        metric_field = "arboles"
+        metric_fn = _ent_arboles
+        metric_is_co2 = False
         metric_label = "Árboles Sin Talar"
     elif any(w in p_norm for w in ("energia", "kw")):
-        metric_field = "energia_kw"
+        metric_fn = _ent_energia
+        metric_is_co2 = False
         metric_label = "Energía No Consumida (kW/hr)"
     elif "agua" in p_norm:
-        metric_field = "agua_l"
+        metric_fn = _ent_agua
+        metric_is_co2 = False
         metric_label = "Agua No Consumida (Litros)"
     elif any(w in p_norm for w in ("combustible", "diesel", "fosil")):
-        metric_field = "combustible_l"
+        metric_fn = _ent_combustible
+        metric_is_co2 = False
         metric_label = "Combustible Fósil No Consumido (Litros)"
     elif any(w in p_norm for w in ("cantidad", "kilo", "kg", "volumen", "peso")) and "co2" not in p_norm:
-        metric_field = "cantidad"
+        metric_fn = lambda r: float(r.get("cantidad") or 0)
+        metric_is_co2 = False
         metric_label = "Cantidad Recuperada (kg)"
 
     # Caso A: Consulta sobre Salidas (CO2EC vs CO2sEC vs Ahorro)
@@ -713,7 +817,7 @@ def _generar_grafico_ia_fallback(
         # Por cliente de salidas
         cli_agg: Dict[str, float] = {}
         for r in sal_sub:
-            c = str(r.get("cliente") or "Sin Cliente")
+            c = _sal_cliente(r)
             cli_agg[c] = cli_agg.get(c, 0.0) + float(r.get("ton_co2_sin_emitir") or 0)
         top = sorted(cli_agg.items(), key=lambda x: x[1], reverse=True)[:10]
         labels = [k for k, _ in top]
@@ -745,7 +849,7 @@ def _generar_grafico_ia_fallback(
         agg: Dict[str, float] = {}
         for r in ent_target:
             k = str(r.get("residuo") or "Otro")
-            agg[k] = agg.get(k, 0.0) + float(r.get(metric_field) or 0)
+            agg[k] = agg.get(k, 0.0) + metric_fn(r)
         top = sorted(agg.items(), key=lambda x: x[1], reverse=True)
         labels = [k for k, _ in top]
         vals = [round(v, 3) for _, v in top]
@@ -770,12 +874,12 @@ def _generar_grafico_ia_fallback(
     # Caso C: Evolución mensual
     if any(w in p_norm for w in ("mes", "mensual", "evolucion", "tendencia", "ano", "tiempo")):
         labels = MESES_ORDEN
-        ent_vals = [round(sum(float(r.get(metric_field) or 0) for r in ent_sub if r.get("mes") == m), 3) for m in labels]
+        ent_vals = [round(sum(metric_fn(r) for r in ent_sub if r.get("mes") == m), 3) for m in labels]
         sal_vals = [round(sum(float(r.get("ton_co2_sin_emitir") or 0) for r in sal_sub if r.get("mes") == m), 3) for m in labels]
         datasets = [
             {"label": f"Entradas: {metric_label}", "data": ent_vals, "backgroundColor": "#0088D6", "borderColor": "#0088D6"},
         ]
-        if metric_field == "co2_ec" and any(v > 0 for v in sal_vals):
+        if metric_is_co2 and any(v > 0 for v in sal_vals):
             datasets.append({"label": "Salidas: tCO₂e Sin Emitir", "data": sal_vals, "backgroundColor": "#78BE20", "borderColor": "#78BE20"})
         max_idx = max(range(len(ent_vals)), key=lambda i: ent_vals[i]) if ent_vals else 0
         pico = f"{labels[max_idx]} ({ent_vals[max_idx]:,.2f})" if ent_vals else "N/D"
@@ -794,7 +898,7 @@ def _generar_grafico_ia_fallback(
     agg_s: Dict[str, float] = {}
     for r in ent_sub:
         s = str(r.get("sitio") or "Sin Sitio")
-        agg_s[s] = agg_s.get(s, 0.0) + float(r.get(metric_field) or 0)
+        agg_s[s] = agg_s.get(s, 0.0) + metric_fn(r)
     top = sorted(agg_s.items(), key=lambda x: x[1], reverse=True)[:10]
     labels = [k for k, _ in top]
     vals = [round(v, 3) for _, v in top]
@@ -852,23 +956,23 @@ def generar_grafico_ia(
                     "energia_kw": 0.0, "agua_l": 0.0, "combustible_l": 0.0
                 })
                 slot["cantidad_kg"] += float(r.get("cantidad") or 0)
-                slot["co2_ec"] += float(r.get("co2_ec") or 0)
-                slot["arboles"] += float(r.get("arboles") or 0)
-                slot["energia_kw"] += float(r.get("energia_kw") or 0)
-                slot["agua_l"] += float(r.get("agua_l") or 0)
-                slot["combustible_l"] += float(r.get("combustible_l") or 0)
+                slot["co2_ec"] += _ent_co2(r)
+                slot["arboles"] += _ent_arboles(r)
+                slot["energia_kw"] += _ent_energia(r)
+                slot["agua_l"] += _ent_agua(r)
+                slot["combustible_l"] += _ent_combustible(r)
 
             by_mes_ent: Dict[str, Dict[str, float]] = {}
             for r in ent_f:
                 m = str(r.get("mes") or "Sin Mes")
                 slot = by_mes_ent.setdefault(m, {"cantidad_kg": 0.0, "co2_ec": 0.0, "arboles": 0.0})
                 slot["cantidad_kg"] += float(r.get("cantidad") or 0)
-                slot["co2_ec"] += float(r.get("co2_ec") or 0)
-                slot["arboles"] += float(r.get("arboles") or 0)
+                slot["co2_ec"] += _ent_co2(r)
+                slot["arboles"] += _ent_arboles(r)
 
             by_cli_sal: Dict[str, Dict[str, float]] = {}
             for r in sal_f:
-                c = str(r.get("cliente") or "Sin Cliente")
+                c = _sal_cliente(r)
                 slot = by_cli_sal.setdefault(c, {"total_kg": 0.0, "ton_co2_ec": 0.0, "ton_co2_sec": 0.0, "ton_co2_sin_emitir": 0.0})
                 slot["total_kg"] += float(r.get("total_kg") or 0)
                 slot["ton_co2_ec"] += float(r.get("ton_co2_ec") or 0)
@@ -1053,7 +1157,11 @@ async def upload_entradas(
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Error leyendo Excel de Entradas: {str(e)}")
 
-    save_res = storage.upsert_records("entradas_ambientales", parsed["records"], demo=demo)
+    save_res = storage.insert_deduplicated("entradas_ambientales", parsed["records"], demo=demo)
+    insertados = save_res["insertados"]
+    duplicados_omitidos = save_res["duplicados_omitidos"]
+    descartados_regla = parsed["descartadas"]
+    mensaje = f"Carga completada: {insertados} registros nuevos guardados, {duplicados_omitidos} duplicados omitidos"
     return {
         "success": True,
         "tipo": "entradas",
@@ -1061,8 +1169,12 @@ async def upload_entradas(
         "hoja": parsed["hoja"],
         "total_leidas": parsed["total_leidas"],
         "validas": parsed["validas"],
-        "descartadas": parsed["descartadas"],
-        "guardadas": save_res["inserted"],
+        "insertados": insertados,
+        "duplicados_omitidos": duplicados_omitidos,
+        "descartados_regla": descartados_regla,
+        "descartadas": descartados_regla,
+        "guardadas": insertados,
+        "mensaje": mensaje,
         "storage": save_res["storage"],
         "demo": demo,
     }
@@ -1085,7 +1197,15 @@ async def upload_salidas(
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Error leyendo Excel de Salidas: {str(e)}")
 
-    save_res = storage.upsert_records("salidas_ambientales", parsed["records"], demo=demo)
+    save_res = storage.insert_deduplicated("salidas_ambientales", parsed["records"], demo=demo)
+    insertados = save_res["insertados"]
+    duplicados_omitidos = save_res["duplicados_omitidos"]
+    descartados_regla = parsed["descartadas"]
+    mensaje = (
+        f"Carga completada: {insertados} registros nuevos guardados, "
+        f"{duplicados_omitidos} duplicados omitidos"
+        + (f", {descartados_regla} descartados por regla" if descartados_regla else "")
+    )
     return {
         "success": True,
         "tipo": "salidas",
@@ -1093,10 +1213,14 @@ async def upload_salidas(
         "hoja": parsed["hoja"],
         "total_leidas": parsed["total_leidas"],
         "validas": parsed["validas"],
-        "descartadas": parsed["descartadas"],
+        "insertados": insertados,
+        "duplicados_omitidos": duplicados_omitidos,
+        "descartados_regla": descartados_regla,
+        "descartadas": descartados_regla,
         "descartadas_pz": parsed["descartadas_pz"],
         "descartadas_especificacion": parsed["descartadas_especificacion"],
-        "guardadas": save_res["inserted"],
+        "guardadas": insertados,
+        "mensaje": mensaje,
         "storage": save_res["storage"],
         "demo": demo,
     }
@@ -1150,7 +1274,7 @@ async def list_entradas(
             if qn in _norm_cmp(r.get("sitio"))
             or qn in _norm_cmp(r.get("residuo"))
             or qn in _norm_cmp(r.get("mes"))
-            or qn in _norm_cmp(r.get("archivo_origen"))
+            or qn in _norm_cmp(str(r.get("anio") or ""))
         ]
     rows_sorted = sorted(rows, key=lambda r: int(r.get("id") or 0), reverse=True)
     return {
@@ -1172,11 +1296,11 @@ async def list_salidas(
         qn = _norm_cmp(q)
         rows = [
             r for r in rows
-            if qn in _norm_cmp(r.get("cliente"))
-            or qn in _norm_cmp(r.get("especificacion"))
+            if qn in _norm_cmp(_sal_cliente(r))
+            or qn in _norm_cmp(_sal_spec(r))
+            or qn in _norm_cmp(r.get("orden_compra"))
             or qn in _norm_cmp(r.get("mes"))
-            or qn in _norm_cmp(r.get("fecha"))
-            or qn in _norm_cmp(r.get("archivo_origen"))
+            or qn in _norm_cmp(_sal_fecha(r))
         ]
     rows_sorted = sorted(rows, key=lambda r: int(r.get("id") or 0), reverse=True)
     return {

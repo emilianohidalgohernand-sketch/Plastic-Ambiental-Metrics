@@ -2,12 +2,13 @@
 """
 Módulo de Ingesta y Transformación v2 - Plastic Trade
 =====================================================
-Parsers estrictos para:
-  1. Entradas (`Datos entradas PT` -> Hoja1):
+Parsers estrictos y generación de llaves normalizadas anti-duplicados para:
+  1. Entradas (`Datos entradas PT` -> Hoja1 -> tabla `entradas_ambientales`):
      Extrae identificación (Sitio, Año, Residuo, Mes, Cantidad) y métricas
-     precalculadas directamente sin recalcular (Col L, P, S, T, W).
-  2. Salidas (`PROGRAMA_ENTREGAS` -> encabezados fila 9, datos desde fila 10):
-     Extrae último número de Col L (ESPECIFICACIÓN), valida Col O (PZ),
+     precalculadas directamente sin recalcular (Cols L, P, S, T, W).
+  2. Salidas (`PROGRAMA_ENTREGAS` -> fila 10+ -> tabla `salidas_ambientales`):
+     Extrae Fecha (Col E), Cliente/Sitio (Col G o F), OC (Col H),
+     último número de Col L (ESPECIFICACIÓN), valida Col O (PZ),
      descarta excepciones estrictas y calcula:
        - total_kg = peso_L * pz_O
        - ton_co2_ec = (total_kg * 0.8) / 1000
@@ -17,7 +18,6 @@ Parsers estrictos para:
 
 import re
 import io
-import hashlib
 import datetime
 import unicodedata
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -66,7 +66,6 @@ def normalizar_mes(valor: Any) -> str:
     txt = str(valor).strip()
     if not txt:
         return "Sin Mes"
-    # Intentar extraer de string fecha (YYYY-MM-DD o DD/MM/YYYY)
     m_iso = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})", txt)
     if m_iso:
         month_num = int(m_iso.group(2))
@@ -94,6 +93,24 @@ def normalizar_texto(valor: Any) -> str:
     return s
 
 
+def normalizar_orden_compra(valor: Any) -> str:
+    """Normaliza columna H (OC / Orden de Compra) a texto limpio o '' si es NA/None/inválido."""
+    if valor is None or isinstance(valor, bool):
+        return ""
+    if isinstance(valor, float):
+        if valor != valor:  # NaN
+            return ""
+        if valor.is_integer():
+            return str(int(valor))
+        return str(valor).strip()
+    if isinstance(valor, int):
+        return str(valor)
+    s = normalizar_texto(valor)
+    if not s or es_token_invalido(s):
+        return ""
+    return s
+
+
 def es_token_invalido(valor: Any) -> bool:
     if valor is None:
         return True
@@ -107,9 +124,7 @@ def es_token_invalido(valor: Any) -> bool:
 
 def to_float(valor: Any, default: float = 0.0) -> float:
     """Convierte celda Excel a float seguro, devolviendo default ante errores o vacíos."""
-    if valor is None:
-        return default
-    if isinstance(valor, bool):
+    if valor is None or isinstance(valor, bool):
         return default
     if isinstance(valor, (int, float)):
         if valor != valor:  # NaN
@@ -187,19 +202,14 @@ def extraer_peso_especificacion(valor_l: Any) -> Optional[float]:
         return None
 
     has_kg = bool(re.search(r"\bKG\b|KG\b", texto, re.IGNORECASE))
-    # Si contiene frase de accesorio/calibre/nave y NO declara KG explícito, descartar
     if not has_kg and NON_WEIGHT_PHRASE_RE.search(texto):
         return None
 
-    # Normalizar coma decimal en números tipo "1,5" -> "1.5"
     texto_norm = re.sub(r"(\d),(\d)", r"\1.\2", texto)
-
-    # Buscar todos los números (enteros, decimales y decimales sin cero inicial como .4 o .800)
     matches = re.findall(r"(?:\d+\.\d+|\.\d+|\d+)", texto_norm)
     if not matches:
         return None
 
-    # Si hay texto explícito con 'KG' pegado a un número, priorizar el último número antes de 'KG'
     if has_kg:
         kg_matches = re.findall(r"((?:\d+\.\d+|\.\d+|\d+))\s*KG\b", texto_norm, re.IGNORECASE)
         if kg_matches:
@@ -230,9 +240,42 @@ def validar_piezas_salidas(valor_o: Any) -> Optional[float]:
     return val
 
 
-def _make_hash(parts: List[Any]) -> str:
-    raw = "|".join(str(p) for p in parts)
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:40]
+# ==========================================
+# LLAVES NORMALIZADAS ANTI-DUPLICADOS
+# ==========================================
+def build_entrada_dedup_key(rec: Dict[str, Any]) -> Tuple[str, int, str, str, float]:
+    """
+    Llave normalizada para `entradas_ambientales`:
+    (sitio.strip().lower(), int(anio), residuo.strip().lower(), mes.strip().lower(), round(float(cantidad), 4))
+    """
+    return (
+        str(rec.get("sitio") or "").strip().lower(),
+        int(rec.get("anio") or 0),
+        str(rec.get("residuo") or "").strip().lower(),
+        str(rec.get("mes") or "").strip().lower(),
+        round(float(rec.get("cantidad") or 0.0), 4),
+    )
+
+
+def build_salida_dedup_key(rec: Dict[str, Any]) -> Tuple[str, str, str, str, float]:
+    """
+    Llave normalizada para `salidas_ambientales`:
+    (str(fecha_entrega or "").strip(), sitio_cliente.strip().lower(),
+     str(orden_compra or "").strip().lower(), especificacion_raw.strip().lower(), round(float(piezas), 4))
+    """
+    fecha_entrega = rec.get("fecha_entrega") if rec.get("fecha_entrega") is not None else rec.get("fecha")
+    sitio_cliente = rec.get("sitio_cliente") if rec.get("sitio_cliente") is not None else rec.get("cliente")
+    orden_compra = rec.get("orden_compra") or ""
+    especificacion_raw = (
+        rec.get("especificacion_raw") if rec.get("especificacion_raw") is not None else rec.get("especificacion")
+    )
+    return (
+        str(fecha_entrega or "").strip(),
+        str(sitio_cliente or "").strip().lower(),
+        str(orden_compra or "").strip().lower(),
+        str(especificacion_raw or "").strip().lower(),
+        round(float(rec.get("piezas") or 0.0), 4),
+    )
 
 
 def parse_entradas_excel(
@@ -242,16 +285,16 @@ def parse_entradas_excel(
     """
     Lee archivo Excel de Entradas (`Datos entradas PT`, pestaña `Hoja1`).
     Columnas exactas (sin recalcular métricas):
-      - Col A (0): Sitio
-      - Col B (1): Año
-      - Col C (2): Residuo
-      - Col D (3): Mes
-      - Col E (4): Cantidad
-      - Col L (11): co2 sin emitir por EC
-      - Col P (15): Árboles Sin talar por cono
-      - Col S (18): Energía kW/hr No consumidos por cono
-      - Col T (19): L agua no consumidos por cono
-      - Col W (22): L Combustible fósil no consumidos por cono3
+      - Col A (0): Sitio -> sitio
+      - Col B (1): Año -> anio
+      - Col C (2): Residuo -> residuo
+      - Col D (3): Mes -> mes
+      - Col E (4): Cantidad -> cantidad
+      - Col L (11): co2 sin emitir por EC -> co2_sin_emitir_ec
+      - Col P (15): Árboles Sin talar por cono -> arboles_sin_talar_cono
+      - Col S (18): Energía kW/hr No consumidos por cono -> energia_kwh_cono
+      - Col T (19): L agua no consumidos por cono -> agua_litros_cono
+      - Col W (22): L Combustible fósil no consumidos por cono3 -> combustible_litros_cono
     """
     if isinstance(file_source, bytes):
         stream = io.BytesIO(file_source)
@@ -259,7 +302,6 @@ def parse_entradas_excel(
         stream = file_source
 
     wb = openpyxl.load_workbook(stream, data_only=True, read_only=True)
-    # Seleccionar Hoja1 (case-insensitive), con fallback a la primera hoja
     sheet_name = wb.sheetnames[0]
     for name in wb.sheetnames:
         if name.strip().lower() == "hoja1":
@@ -283,18 +325,16 @@ def parse_entradas_excel(
         col_c = normalizar_texto(_cell(row, 2))
         col_d = _cell(row, 3)
 
-        # Detectar fila de encabezados (fila 1 normalmente)
         if not header_found:
             a_low = _strip_accents(col_a).lower()
             c_low = _strip_accents(col_c).lower()
-            if "sitio" in a_low or "residuo" in c_low or "cliente" in a_low or row_idx == 1 and not to_int(_cell(row, 1)):
+            if "sitio" in a_low or "residuo" in c_low or "cliente" in a_low or (row_idx == 1 and not to_int(_cell(row, 1))):
                 header_found = True
                 continue
             header_found = True
 
         total_leidas += 1
 
-        # Ignorar filas de totales o sin sitio/residuo
         if not col_a or col_a.upper() in {"TOTAL", "TOTAL GENERAL", "SUBTOTAL", "SITIO"}:
             descartadas += 1
             continue
@@ -302,7 +342,7 @@ def parse_entradas_excel(
             descartadas += 1
             continue
 
-        anio = to_int(_cell(row, 1), default=datetime.date.today().year)
+        anio = int(to_int(_cell(row, 1), default=datetime.date.today().year) or datetime.date.today().year)
         mes = normalizar_mes(col_d)
         cantidad = round(to_float(_cell(row, 4)), 4)
         co2_ec = round(to_float(_cell(row, 11)), 6)
@@ -311,15 +351,9 @@ def parse_entradas_excel(
         agua_l = round(to_float(_cell(row, 19)), 4)
         combustible_l = round(to_float(_cell(row, 22)), 4)
 
-        # Si todas las cantidades y métricas son 0, descartar fila vacía
         if cantidad == 0 and co2_ec == 0 and arboles == 0 and energia_kw == 0 and agua_l == 0 and combustible_l == 0:
             descartadas += 1
             continue
-
-        clave_unica = _make_hash([
-            "ENT", row_idx, col_a.upper(), anio, col_c.upper(), mes,
-            cantidad, co2_ec, arboles, energia_kw, agua_l, combustible_l
-        ])
 
         records.append({
             "sitio": col_a,
@@ -327,13 +361,11 @@ def parse_entradas_excel(
             "residuo": col_c,
             "mes": mes,
             "cantidad": cantidad,
-            "co2_ec": co2_ec,
-            "arboles": arboles,
-            "energia_kw": energia_kw,
-            "agua_l": agua_l,
-            "combustible_l": combustible_l,
-            "archivo_origen": filename,
-            "clave_unica": clave_unica,
+            "co2_sin_emitir_ec": co2_ec,
+            "arboles_sin_talar_cono": arboles,
+            "energia_kwh_cono": energia_kw,
+            "agua_litros_cono": agua_l,
+            "combustible_litros_cono": combustible_l,
         })
 
     wb.close()
@@ -353,10 +385,11 @@ def parse_salidas_excel(
     """
     Lee archivo Excel de Salidas (`PROGRAMA_ENTREGAS`, encabezados fila 9, datos desde fila 10).
     Reglas estrictas:
-      - Col E (4): Fecha -> deriva Mes y Año
-      - Col G (6) o Col F (5): Cliente / Sitio
-      - Col L (11): ESPECIFICACIÓN -> extrae el último número (con o sin KG)
-      - Col O (14): PZ -> descarta si contiene REF/#REF!, vacía o <= 0
+      - Col E (4): Fecha -> fecha_entrega, mes
+      - Col G (6) o Col F (5): Cliente / Sitio -> sitio_cliente
+      - Col H (7): OC / Orden de Compra -> orden_compra ("" si NA/None)
+      - Col L (11): ESPECIFICACIÓN -> especificacion_raw y peso_unitario_kg (último número con o sin KG)
+      - Col O (14): PZ -> piezas (descarta si contiene REF/#REF!, vacía o <= 0)
       - Cálculos por fila válida:
           total_kg = peso_L * pz_O
           ton_co2_ec = (total_kg * 0.8) / 1000
@@ -392,7 +425,6 @@ def parse_salidas_excel(
         return row_tuple[idx] if idx < len(row_tuple) else None
 
     for row_idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
-        # Encabezados en fila 9, datos estrictamente desde fila 10
         if row_idx < 10:
             continue
         if not row or all(v is None or str(v).strip() == "" for v in row):
@@ -414,19 +446,20 @@ def parse_salidas_excel(
             continue
 
         # Fecha (Col E, index 4) y Mes derivado
-        fecha_iso, mes, anio = parse_fecha(_cell(row, 4))
-        if anio is None:
-            anio = datetime.date.today().year
+        fecha_iso, mes, _ = parse_fecha(_cell(row, 4))
 
         # Cliente / Sitio (Col G index 6, fallback Col F index 5)
         col_g = normalizar_texto(_cell(row, 6))
         col_f = normalizar_texto(_cell(row, 5))
         if not es_token_invalido(col_g):
-            cliente = col_g
+            sitio_cliente = col_g
         elif not es_token_invalido(col_f):
-            cliente = col_f
+            sitio_cliente = col_f
         else:
-            cliente = "Sin Cliente"
+            sitio_cliente = "Sin Cliente"
+
+        # Orden de Compra (Col H, index 7)
+        orden_compra = normalizar_orden_compra(_cell(row, 7))
 
         # Cálculos exactos
         total_kg = round(peso_l * pz_val, 4)
@@ -435,24 +468,19 @@ def parse_salidas_excel(
         ton_co2_sin_emitir = round(ton_co2_sec - ton_co2_ec, 6)
 
         especificacion_str = normalizar_texto(spec_raw)
-        clave_unica = _make_hash([
-            "SAL", row_idx, fecha_iso or "", cliente.upper(), especificacion_str, peso_l, pz_val
-        ])
 
         records.append({
-            "fecha": fecha_iso,
-            "anio": anio,
+            "fecha_entrega": fecha_iso or "",
             "mes": mes,
-            "cliente": cliente,
-            "especificacion": especificacion_str,
+            "sitio_cliente": sitio_cliente,
+            "orden_compra": orden_compra,
+            "especificacion_raw": especificacion_str,
             "peso_unitario_kg": round(peso_l, 4),
             "piezas": round(pz_val, 4),
             "total_kg": total_kg,
             "ton_co2_ec": ton_co2_ec,
             "ton_co2_sec": ton_co2_sec,
             "ton_co2_sin_emitir": ton_co2_sin_emitir,
-            "archivo_origen": filename,
-            "clave_unica": clave_unica,
         })
 
     wb.close()
@@ -497,50 +525,46 @@ def generar_datos_demo() -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
             "residuo": residuo,
             "mes": mes,
             "cantidad": float(cant),
-            "co2_ec": float(co2),
-            "arboles": float(arb),
-            "energia_kw": float(ener),
-            "agua_l": float(agua),
-            "combustible_l": float(comb),
-            "archivo_origen": "DEMO_Datos_entradas_PT.xlsx",
-            "clave_unica": f"demo_ent_{idx}",
+            "co2_sin_emitir_ec": float(co2),
+            "arboles_sin_talar_cono": float(arb),
+            "energia_kwh_cono": float(ener),
+            "agua_litros_cono": float(agua),
+            "combustible_litros_cono": float(comb),
         })
 
     demo_salidas_raw = [
-        ("2026-01-14", "Enero", "Quaker Nau", "18 70 1.2 KG", 1.2, 4500),
-        ("2026-01-22", "Enero", "Alpura La Venta", "18 60 1.5", 1.5, 3800),
-        ("2026-02-11", "Febrero", "VALEO", "18 70 1.2 KG", 1.2, 5200),
-        ("2026-02-19", "Febrero", "COPAMEX", "17.5 45 1.5 KG", 1.5, 4100),
-        ("2026-03-08", "Marzo", "Quaker Nau", "18 60 1.5", 1.5, 6200),
-        ("2026-03-21", "Marzo", "CONDUMEX, S.A. de C.V.", "12 70 1.2 KG", 1.2, 3400),
-        ("2026-04-12", "Abril", "Alpura La Venta", "18 60 1.45 KG", 1.45, 5900),
-        ("2026-04-25", "Abril", "Pernod SMO", "18 70 1.9 KG", 1.9, 3100),
-        ("2026-05-15", "Mayo", "MXCD05", "18 60 1.5", 1.5, 7400),
-        ("2026-06-10", "Junio", "Quaker Nau", "18 70 1.2 KG", 1.2, 6800),
-        ("2026-06-24", "Junio", "VALEO", "18 60 1.76 KG", 1.76, 4200),
+        ("2026-01-14", "Enero", "Quaker Nau", "OC-1001", "18 70 1.2 KG", 1.2, 4500),
+        ("2026-01-22", "Enero", "Alpura La Venta", "OC-1002", "18 60 1.5", 1.5, 3800),
+        ("2026-02-11", "Febrero", "VALEO", "OC-1003", "18 70 1.2 KG", 1.2, 5200),
+        ("2026-02-19", "Febrero", "COPAMEX", "OC-1004", "17.5 45 1.5 KG", 1.5, 4100),
+        ("2026-03-08", "Marzo", "Quaker Nau", "OC-1005", "18 60 1.5", 1.5, 6200),
+        ("2026-03-21", "Marzo", "CONDUMEX, S.A. de C.V.", "OC-1006", "12 70 1.2 KG", 1.2, 3400),
+        ("2026-04-12", "Abril", "Alpura La Venta", "OC-1007", "18 60 1.45 KG", 1.45, 5900),
+        ("2026-04-25", "Abril", "Pernod SMO", "OC-1008", "18 70 1.9 KG", 1.9, 3100),
+        ("2026-05-15", "Mayo", "MXCD05", "OC-1009", "18 60 1.5", 1.5, 7400),
+        ("2026-06-10", "Junio", "Quaker Nau", "OC-1010", "18 70 1.2 KG", 1.2, 6800),
+        ("2026-06-24", "Junio", "VALEO", "OC-1011", "18 60 1.76 KG", 1.76, 4200),
     ]
     salidas = []
     for idx, row in enumerate(demo_salidas_raw, start=1):
-        fecha, mes, cliente, spec, peso, pz = row
+        fecha, mes, cliente, oc, spec, peso, pz = row
         total_kg = round(peso * pz, 4)
         ton_ec = round((total_kg * 0.8) / 1000.0, 6)
         ton_sec = round((total_kg * 1.997) / 1000.0, 6)
         ton_sin = round(ton_sec - ton_ec, 6)
         salidas.append({
             "id": idx,
-            "fecha": fecha,
-            "anio": 2026,
+            "fecha_entrega": fecha,
             "mes": mes,
-            "cliente": cliente,
-            "especificacion": spec,
+            "sitio_cliente": cliente,
+            "orden_compra": oc,
+            "especificacion_raw": spec,
             "peso_unitario_kg": peso,
             "piezas": float(pz),
             "total_kg": total_kg,
             "ton_co2_ec": ton_ec,
             "ton_co2_sec": ton_sec,
             "ton_co2_sin_emitir": ton_sin,
-            "archivo_origen": "DEMO_PROGRAMA_ENTREGAS.xlsx",
-            "clave_unica": f"demo_sal_{idx}",
         })
 
     return entradas, salidas
