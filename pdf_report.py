@@ -56,6 +56,11 @@ def _fmt_num(val: Any, decimals: int = 2) -> str:
     return f"{num:,.{decimals}f}"
 
 
+def _pdf_safe(val: Any) -> str:
+    """Reemplaza subíndice Unicode (U+2082) por '2' estándar compatible con fuentes PDF."""
+    return str(val or "").replace("\u2082", "2")
+
+
 def _decode_base64_image(data_url: str, max_width: float, max_height: float) -> Optional[RLImage]:
     if not data_url or not isinstance(data_url, str):
         return None
@@ -214,9 +219,9 @@ def generar_pdf_ejecutivo(
     story.append(HRFlowable(width="100%", thickness=1.5, color=PT_BLUE, spaceAfter=8))
 
     # 2. FILTROS APLICADOS
-    f_sitio = filtros.get("sitio") or "Todos los Sitios / Clientes"
-    f_mes = filtros.get("mes") or "Todos los Meses"
-    f_residuo = filtros.get("residuo") or "Todos los Residuos"
+    f_sitio = _pdf_safe(filtros.get("sitio") or "Todos los Sitios / Clientes")
+    f_mes = _pdf_safe(filtros.get("mes") or "Todos los Meses")
+    f_residuo = _pdf_safe(filtros.get("residuo") or "Todos los Residuos")
 
     filtros_tbl = Table(
         [[
@@ -243,16 +248,16 @@ def generar_pdf_ejecutivo(
 
     def _kpi_cell(label: str, value: str, unit: str, accent_color=PT_BLUE):
         return [
-            Paragraph(f"<font color='{accent_color.hexval()}'>●</font> {label}", kpi_label_style),
+            Paragraph(f"<font color='{accent_color.hexval()}'>•</font> {_pdf_safe(label)}", kpi_label_style),
             Spacer(1, 2),
-            Paragraph(value, kpi_val_style),
-            Paragraph(unit, kpi_unit_style),
+            Paragraph(_pdf_safe(value), kpi_val_style),
+            Paragraph(_pdf_safe(unit), kpi_unit_style),
         ]
 
     ent_grid = [
         [
             _kpi_cell("CANTIDAD RECUPERADA", _fmt_num(ent.get("cantidad_total", 0), 2), "Kilogramos (kg)", PT_BLUE),
-            _kpi_cell("CO₂e SIN EMITIR (EC)", _fmt_num(ent.get("co2_ec", 0), 2), "tCO₂e / unidades EC", PT_BLUE),
+            _kpi_cell("CO2e SIN EMITIR (EC)", _fmt_num(ent.get("co2_ec", 0), 2), "tCO2e", PT_BLUE),
             _kpi_cell("ÁRBOLES SIN TALAR", _fmt_num(ent.get("arboles", 0), 2), "Árboles preservados (cono)", PT_GREEN),
         ],
         [
@@ -279,8 +284,8 @@ def generar_pdf_ejecutivo(
     if top3_sitios:
         top3_rows = [[
             Paragraph("<b>Pos.</b>", kpi_label_style),
-            Paragraph("<b>Sitio (Top 3 Ahorro CO₂e — Entradas)</b>", kpi_label_style),
-            Paragraph("<b>CO₂e Sin Emitir (EC)</b>", kpi_label_style),
+            Paragraph("<b>Sitio (Top 3 Ahorro CO2e — Entradas)</b>", kpi_label_style),
+            Paragraph("<b>CO2e Sin Emitir (EC)</b>", kpi_label_style),
             Paragraph("<b>Cantidad (kg)</b>", kpi_label_style),
             Paragraph("<b>% vs #1</b>", kpi_label_style),
         ]]
@@ -288,8 +293,8 @@ def generar_pdf_ejecutivo(
             pos = item.get("posicion", "-")
             top3_rows.append([
                 Paragraph(f"<b>#{pos}</b>", subtitle_style),
-                Paragraph(f"<b>{item.get('sitio', '')}</b>", subtitle_style),
-                Paragraph(f"<b>{_fmt_num(item.get('co2_ec', 0), 2)} tCO₂e</b>", subtitle_style),
+                Paragraph(f"<b>{_pdf_safe(item.get('sitio', ''))}</b>", subtitle_style),
+                Paragraph(f"<b>{_fmt_num(item.get('co2_ec', 0), 2)} tCO2e</b>", subtitle_style),
                 Paragraph(f"{_fmt_num(item.get('cantidad', 0), 2)} kg", subtitle_style),
                 Paragraph(f"{_fmt_num(item.get('porcentaje_vs_top1', 0), 1)}%", subtitle_style),
             ])
@@ -315,7 +320,7 @@ def generar_pdf_ejecutivo(
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ]))
         story.append(KeepTogether([
-            Paragraph("Top 3 Sitios con Mayor Ahorro de CO₂e (Bloque A • Entradas)", ref_title_style),
+            Paragraph("Top 3 Sitios con Mayor Ahorro de CO2e (Bloque A • Entradas)", ref_title_style),
             top3_tbl,
             Spacer(1, 8),
         ]))
@@ -331,7 +336,7 @@ def generar_pdf_ejecutivo(
     if img_ent_linea:
         rendered_any_chart = True
         story.append(KeepTogether([
-            Paragraph("Tendencia Mensual de CO₂e Sin Emitir — Entradas (Ene – Dic)", ref_title_style),
+            Paragraph("Tendencia Mensual de CO2e Sin Emitir — Entradas (Ene – Dic)", ref_title_style),
             img_ent_linea,
             Spacer(1, 8),
         ]))
@@ -342,9 +347,9 @@ def generar_pdf_ejecutivo(
 
     sal_grid = [
         [
-            _kpi_cell("CO₂e CON ECONOMÍA CIRCULAR (CO₂EC)", _fmt_num(sal.get("ton_co2_ec", 0), 3), "Toneladas CO₂e (0.8 kg/kg)", PT_BLUE),
-            _kpi_cell("CO₂e SIN ECONOMÍA CIRCULAR (CO₂sEC)", _fmt_num(sal.get("ton_co2_sec", 0), 3), "Toneladas CO₂e (1.997 kg/kg)", colors.HexColor("#64748B")),
-            _kpi_cell("CO₂e SIN EMITIR (AHORRO NETO)", _fmt_num(sal.get("ton_co2_sin_emitir", 0), 3), "Toneladas CO₂e evitadas", PT_GREEN),
+            _kpi_cell("CO2e CON ECONOMÍA CIRCULAR (CO2EC)", _fmt_num(sal.get("ton_co2_ec", 0), 3), "Toneladas CO2e (0.8 kg/kg)", PT_BLUE),
+            _kpi_cell("CO2e SIN ECONOMÍA CIRCULAR (CO2sEC)", _fmt_num(sal.get("ton_co2_sec", 0), 3), "Toneladas CO2e (1.997 kg/kg)", colors.HexColor("#64748B")),
+            _kpi_cell("CO2e SIN EMITIR (AHORRO NETO)", _fmt_num(sal.get("ton_co2_sin_emitir", 0), 3), "Toneladas CO2e evitadas", PT_GREEN),
         ]
     ]
     sal_tbl = Table(sal_grid, colWidths=[usable_width / 3.0] * 3)

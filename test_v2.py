@@ -346,9 +346,15 @@ class TestPlasticTradeV2(unittest.TestCase):
         self.assertEqual(res.headers.get("content-type"), "application/pdf")
         self.assertTrue(res.content.startswith(b"%PDF-"))
         self.assertGreater(len(res.content), 2000)
-        # Verificar texto de referencia científica presente en módulo PDF
+        # Verificar texto de referencia científica presente en módulo PDF y ausencia total de '\u2082'
         self.assertIn("RSC Sustainability, 2025, 3, 3166", REFERENCIA_CIENTIFICA_TEXTO)
         self.assertIn("10.1039/d5su00284b", REFERENCIA_CIENTIFICA_TEXTO)
+        with open("pdf_report.py", "r", encoding="utf-8") as f:
+            pdf_src = f.read()
+        self.assertNotIn("CO\u2082", pdf_src)
+        self.assertNotIn("tCO\u2082", pdf_src)
+        self.assertNotIn("unidades EC", pdf_src)
+        self.assertIn('"tCO2e"', pdf_src)
 
     def test_08_top3_sitios_y_grafica_linea_entradas_y_pdf(self):
         """Valida Top 3 Sitios ahorro CO2, tendencia mensual cronológica Ene-Dic en Bloque A e inclusión en PDF."""
