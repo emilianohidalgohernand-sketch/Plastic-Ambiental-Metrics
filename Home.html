@@ -343,6 +343,47 @@
                 <p class="text-[11px] text-slate-400 mt-1">Combustible fósil evitado (Col W)</p>
               </div>
             </div>
+
+            <!-- NUEVOS COMPONENTES BLOQUE A: PODIO TOP 3 SITIOS + GRÁFICA DE LÍNEA TENDENCIA MENSUAL -->
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 mt-5 pt-5 border-t border-slate-100">
+              <!-- TARJETA / PODIO TOP 3 SITIOS CON MÁS AHORRO DE CO2 -->
+              <div class="lg:col-span-5 p-5 rounded-2xl bg-gradient-to-br from-slate-50 via-white to-lime-50/40 border border-slate-200/80 flex flex-col justify-between">
+                <div>
+                  <div class="flex items-center justify-between gap-2 mb-4">
+                    <div class="flex items-center gap-2">
+                      <div class="w-8 h-8 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center">
+                        <i data-lucide="trophy" class="w-4 h-4"></i>
+                      </div>
+                      <div>
+                        <h3 class="text-sm font-extrabold text-pt-dark leading-tight">Top 3 Sitios con Más Ahorro de CO₂</h3>
+                        <p class="text-[11px] text-pt-muted">Mayor acumulado de CO₂e sin emitir por EC</p>
+                      </div>
+                    </div>
+                    <span class="text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full bg-pt-greenLight text-pt-greenHover">Podio</span>
+                  </div>
+                  <div id="top3-sitios-co2-container" class="space-y-3">
+                    <div class="text-xs text-slate-400 py-8 text-center font-medium">Sin datos de sitios disponibles para los filtros actuales.</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- GRÁFICA DE LÍNEA DE TENDENCIA MENSUAL (ENTRADAS) -->
+              <div class="lg:col-span-7 p-5 rounded-2xl bg-white border border-slate-200/80 flex flex-col justify-between">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <div>
+                    <h3 class="text-sm font-extrabold text-pt-dark">Tendencia Mensual de CO₂e Sin Emitir (Entradas)</h3>
+                    <p class="text-[11px] text-pt-muted">Evolución cronológica de Ene a Dic • CO₂ sin emitir por EC</p>
+                  </div>
+                  <span class="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full bg-pt-greenLight text-pt-greenHover">
+                    <span class="w-2 h-2 rounded-full bg-pt-green"></span>
+                    <span>Ene – Dic</span>
+                  </span>
+                </div>
+                <div class="h-60 w-full relative">
+                  <canvas id="chartEntradasLinea"></canvas>
+                </div>
+              </div>
+            </div>
           </div>
 
           <!-- 4. BLOQUE B: DASHBOARD DE SALIDAS -->
@@ -651,7 +692,7 @@
     let isDemoMode = false;
     let currentSection = 'dashboard';
     let currentDbTab = 'entradas';
-    let charts = { sitios: null, mensual: null, residuos: null, ia: null };
+    let charts = { entradasLinea: null, sitios: null, mensual: null, residuos: null, ia: null };
     let cachedSchemaSql = '';
 
     const whiteBgPlugin = {
@@ -919,6 +960,10 @@
         document.getElementById('sal-vol-badge').textContent = `${fmt(sal.total_kg, 2)} kg • ${fmt(sal.total_piezas, 0)} pz`;
         document.getElementById('sal-count-badge').textContent = `${sal.registros || 0} entregas`;
 
+        // Renderizar Podio Top 3 y Gráfica de Línea en Bloque A (Entradas)
+        renderTop3SitiosCO2(ent.top3_sitios_co2 || []);
+        renderChartEntradasLinea(data.graficas.tendencia_mensual_entradas || { labels: [], labels_cortos: [], co2_ec: [], cantidad: [] });
+
         // Renderizar 3 Gráficas
         renderChartSitios(data.graficas.desempeno_sitios);
         renderChartMensual(data.graficas.evolucion_mensual);
@@ -926,6 +971,132 @@
       } catch (err) {
         console.error('Error cargando dashboard:', err);
       }
+    }
+
+    function renderTop3SitiosCO2(top3) {
+      const container = document.getElementById('top3-sitios-co2-container');
+      if (!container) return;
+      if (!top3 || !top3.length) {
+        container.innerHTML = `<div class="text-xs text-slate-400 py-8 text-center font-medium">Sin datos de sitios disponibles para los filtros actuales.</div>`;
+        return;
+      }
+
+      const medalStyles = [
+        {
+          badgeBg: 'bg-amber-100 text-amber-800 border-amber-300',
+          barColor: 'from-amber-400 to-pt-green',
+          cardBorder: 'border-amber-200/80 bg-amber-50/30',
+          medal: '🥇 #1'
+        },
+        {
+          badgeBg: 'bg-slate-200 text-slate-700 border-slate-300',
+          barColor: 'from-pt-blue to-sky-400',
+          cardBorder: 'border-slate-200/80 bg-white',
+          medal: '🥈 #2'
+        },
+        {
+          badgeBg: 'bg-orange-100 text-orange-800 border-orange-300',
+          barColor: 'from-emerald-400 to-teal-500',
+          cardBorder: 'border-slate-200/80 bg-white',
+          medal: '🥉 #3'
+        }
+      ];
+
+      container.innerHTML = top3.map((item, idx) => {
+        const st = medalStyles[idx] || medalStyles[2];
+        const pct = Math.max(0, Math.min(100, Number(item.porcentaje_vs_top1 || 0)));
+        return `
+          <div class="p-3.5 rounded-xl border ${st.cardBorder} shadow-2xs transition hover:shadow-sm">
+            <div class="flex items-center justify-between gap-2 mb-1.5">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="px-2 py-0.5 rounded-lg border text-[11px] font-extrabold shrink-0 ${st.badgeBg}">${st.medal}</span>
+                <span class="text-sm font-extrabold text-pt-dark truncate" title="${item.sitio}">${item.sitio}</span>
+              </div>
+              <div class="text-right shrink-0">
+                <span class="text-sm font-extrabold text-pt-greenHover">${fmt(item.co2_ec, 2)}</span>
+                <span class="text-[10px] font-bold text-slate-500 ml-0.5">tCO₂e</span>
+              </div>
+            </div>
+            <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+              <div class="h-full rounded-full bg-gradient-to-r ${st.barColor} transition-all duration-500" style="width: ${pct}%"></div>
+            </div>
+            <div class="flex items-center justify-between mt-1 text-[10px] font-semibold text-slate-400">
+              <span>Volumen recuperado: ${fmt(item.cantidad, 1)} kg</span>
+              <span>${fmt(pct, 1)}% respecto al #1</span>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderChartEntradasLinea(g) {
+      const ctx = document.getElementById('chartEntradasLinea');
+      if (!ctx) return;
+      if (charts.entradasLinea) charts.entradasLinea.destroy();
+
+      const labelsCortos = (g.labels_cortos && g.labels_cortos.length)
+        ? g.labels_cortos
+        : ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+      const labelsCompletos = (g.labels && g.labels.length) ? g.labels : labelsCortos;
+      const co2Vals = (g.co2_ec && g.co2_ec.length) ? g.co2_ec : labelsCortos.map(() => 0);
+      const cantVals = (g.cantidad && g.cantidad.length) ? g.cantidad : labelsCortos.map(() => 0);
+
+      const canvasCtx = ctx.getContext('2d');
+      const gradient = canvasCtx.createLinearGradient(0, 0, 0, 240);
+      gradient.addColorStop(0, 'rgba(120, 190, 32, 0.34)');
+      gradient.addColorStop(1, 'rgba(120, 190, 32, 0.02)');
+
+      charts.entradasLinea = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: labelsCortos,
+          datasets: [{
+            label: 'CO₂e Sin Emitir por EC (Entradas)',
+            data: co2Vals,
+            borderColor: '#78BE20',
+            backgroundColor: gradient,
+            fill: true,
+            tension: 0.35,
+            borderWidth: 3,
+            pointBackgroundColor: '#FFFFFF',
+            pointBorderColor: '#65A30D',
+            pointBorderWidth: 2.5,
+            pointRadius: 4.5,
+            pointHoverRadius: 6.5,
+            pointHoverBackgroundColor: '#78BE20',
+            pointHoverBorderColor: '#FFFFFF'
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: '#0F172A',
+              padding: 10,
+              cornerRadius: 10,
+              callbacks: {
+                title: (items) => labelsCompletos[items[0].dataIndex] || items[0].label,
+                label: (item) => ` CO₂e sin emitir (EC): ${fmt(item.raw, 3)} tCO₂e`,
+                afterLabel: (item) => ` Volumen recuperado: ${fmt(cantVals[item.dataIndex] || 0, 2)} kg`
+              }
+            }
+          },
+          scales: {
+            y: {
+              beginAtZero: true,
+              grid: { color: '#F1F5F9' },
+              title: { display: true, text: 'CO₂e (EC)', font: { size: 11, weight: 'bold' }, color: '#475569' }
+            },
+            x: {
+              grid: { display: false },
+              ticks: { font: { family: 'Plus Jakarta Sans', size: 11, weight: '600' }, color: '#475569' }
+            }
+          }
+        }
+      });
     }
 
     function renderChartSitios(g) {
@@ -1253,6 +1424,7 @@
 
       const f = getActiveFilters();
       const chartImages = {};
+      if (charts.entradasLinea) chartImages.chart_entradas_linea = charts.entradasLinea.toBase64Image('image/png', 1.0);
       if (charts.sitios) chartImages.chart_sitios = charts.sitios.toBase64Image('image/png', 1.0);
       if (charts.mensual) chartImages.chart_mensual = charts.mensual.toBase64Image('image/png', 1.0);
       if (charts.residuos) chartImages.chart_residuos = charts.residuos.toBase64Image('image/png', 1.0);

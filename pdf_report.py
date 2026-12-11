@@ -272,7 +272,69 @@ def generar_pdf_ejecutivo(
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
     ]))
     story.append(ent_tbl)
-    story.append(Spacer(1, 6))
+    story.append(Spacer(1, 8))
+
+    # 3.1 PODIO TOP 3 SITIOS CON MÁS AHORRO DE CO2 (BLOQUE A - ENTRADAS)
+    top3_sitios = ent.get("top3_sitios_co2") or []
+    if top3_sitios:
+        top3_rows = [[
+            Paragraph("<b>Pos.</b>", kpi_label_style),
+            Paragraph("<b>Sitio (Top 3 Ahorro CO₂e — Entradas)</b>", kpi_label_style),
+            Paragraph("<b>CO₂e Sin Emitir (EC)</b>", kpi_label_style),
+            Paragraph("<b>Cantidad (kg)</b>", kpi_label_style),
+            Paragraph("<b>% vs #1</b>", kpi_label_style),
+        ]]
+        for item in top3_sitios:
+            pos = item.get("posicion", "-")
+            top3_rows.append([
+                Paragraph(f"<b>#{pos}</b>", subtitle_style),
+                Paragraph(f"<b>{item.get('sitio', '')}</b>", subtitle_style),
+                Paragraph(f"<b>{_fmt_num(item.get('co2_ec', 0), 2)} tCO₂e</b>", subtitle_style),
+                Paragraph(f"{_fmt_num(item.get('cantidad', 0), 2)} kg", subtitle_style),
+                Paragraph(f"{_fmt_num(item.get('porcentaje_vs_top1', 0), 1)}%", subtitle_style),
+            ])
+        top3_tbl = Table(
+            top3_rows,
+            colWidths=[
+                usable_width * 0.09,
+                usable_width * 0.39,
+                usable_width * 0.22,
+                usable_width * 0.18,
+                usable_width * 0.12,
+            ],
+        )
+        top3_tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), PT_BLUE_LIGHT),
+            ("BACKGROUND", (0, 1), (-1, 1), PT_GREEN_LIGHT),
+            ("BACKGROUND", (0, 2), (-1, -1), colors.white),
+            ("GRID", (0, 0), (-1, -1), 0.5, PT_BORDER),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ("LEFTPADDING", (0, 0), (-1, -1), 6),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ]))
+        story.append(KeepTogether([
+            Paragraph("Top 3 Sitios con Mayor Ahorro de CO₂e (Bloque A • Entradas)", ref_title_style),
+            top3_tbl,
+            Spacer(1, 8),
+        ]))
+
+    # 3.2 GRÁFICA DE LÍNEA DE TENDENCIA MENSUAL DE ENTRADAS (BLOQUE A)
+    charts = chart_images or {}
+    rendered_any_chart = False
+    img_ent_linea = _decode_base64_image(
+        charts.get("chart_entradas_linea", ""),
+        max_width=usable_width - 0.2 * inch,
+        max_height=2.25 * inch,
+    )
+    if img_ent_linea:
+        rendered_any_chart = True
+        story.append(KeepTogether([
+            Paragraph("Tendencia Mensual de CO₂e Sin Emitir — Entradas (Ene – Dic)", ref_title_style),
+            img_ent_linea,
+            Spacer(1, 8),
+        ]))
 
     # 4. BLOQUE B: KPIs DE SALIDAS
     sal = dashboard_data.get("salidas", {})
@@ -308,14 +370,12 @@ def generar_pdf_ejecutivo(
     story.append(Spacer(1, 8))
 
     # 5. GRÁFICAS RENDERIZADAS
-    charts = chart_images or {}
     chart_specs = [
         ("chart_sitios", "1. Desempeño Ambiental por Sitio / Cliente"),
         ("chart_mensual", "2. Evolución Mensual (Entradas vs. Salidas)"),
         ("chart_residuos", "3. Distribución por Tipo de Residuo"),
         ("chart_ia", "4. Gráfico Analítico Generado con IA"),
     ]
-    rendered_any_chart = False
     for key, titulo in chart_specs:
         img_data = charts.get(key)
         if not img_data:

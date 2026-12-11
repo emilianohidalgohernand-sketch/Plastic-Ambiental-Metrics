@@ -344,6 +344,61 @@ class TestPlasticTradeV2(unittest.TestCase):
         self.assertIn("RSC Sustainability, 2025, 3, 3166", REFERENCIA_CIENTIFICA_TEXTO)
         self.assertIn("10.1039/d5su00284b", REFERENCIA_CIENTIFICA_TEXTO)
 
+    def test_08_top3_sitios_y_grafica_linea_entradas_y_pdf(self):
+        """Valida Top 3 Sitios ahorro CO2, tendencia mensual cronológica Ene-Dic en Bloque A e inclusión en PDF."""
+        self.assertEqual(self.client.post("/api/demo/simular").status_code, 200)
+        dash = self.client.get("/api/dashboard?demo=true").json()
+
+        # 1. Validar Top 3 Sitios con mayor ahorro de CO2
+        top3 = dash["entradas"]["top3_sitios_co2"]
+        self.assertEqual(len(top3), 3)
+        self.assertEqual([t["posicion"] for t in top3], [1, 2, 3])
+        self.assertEqual(top3[0]["porcentaje_vs_top1"], 100.0)
+        self.assertGreaterEqual(top3[0]["co2_ec"], top3[1]["co2_ec"])
+        self.assertGreaterEqual(top3[1]["co2_ec"], top3[2]["co2_ec"])
+        self.assertEqual(top3[0]["sitio"], "Quaker Nau")
+
+        # 2. Validar orden cronológico estricto Ene..Dic en gráfica de línea de Entradas
+        linea = dash["graficas"]["tendencia_mensual_entradas"]
+        self.assertEqual(
+            linea["labels_cortos"],
+            ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"],
+        )
+        self.assertEqual(len(linea["co2_ec"]), 12)
+        self.assertGreater(linea["co2_ec"][0], 0)  # Enero tiene datos en Demo
+
+        # 3. Validar reactividad a filtros (Sitio=Alpura La Venta)
+        dash_alp = self.client.get("/api/dashboard?demo=true&sitio=Alpura%20La%20Venta").json()
+        self.assertEqual(len(dash_alp["entradas"]["top3_sitios_co2"]), 1)
+        self.assertEqual(dash_alp["entradas"]["top3_sitios_co2"][0]["sitio"], "Alpura La Venta")
+
+        # 4. Validar elementos en Home.html
+        with open("Home.html", "r", encoding="utf-8") as f:
+            html = f.read()
+        self.assertIn("top3-sitios-co2-container", html)
+        self.assertIn("chartEntradasLinea", html)
+        self.assertIn("chart_entradas_linea", html)
+
+        # 5. Validar generación de PDF con Top 3 y chart_entradas_linea embebido
+        png_1x1 = (
+            "data:image/png;base64,"
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC"
+        )
+        res_pdf = self.client.post(
+            "/api/reporte/pdf",
+            json={
+                "demo": True,
+                "charts": {
+                    "chart_entradas_linea": png_1x1,
+                    "chart_sitios": png_1x1,
+                },
+            },
+        )
+        self.assertEqual(res_pdf.status_code, 200)
+        self.assertEqual(res_pdf.headers.get("content-type"), "application/pdf")
+        self.assertTrue(res_pdf.content.startswith(b"%PDF-"))
+        self.assertGreater(len(res_pdf.content), 2500)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -488,6 +488,30 @@ def build_dashboard_payload(
     ent_f, sal_f = filtrar_registros(all_ent, all_sal, sitio=sitio, mes=mes, residuo=residuo)
 
     # Bloque A: KPIs de Entradas (sin recalcular; suma directa de columnas del Excel)
+    ent_sitio_agg: Dict[str, Dict[str, float]] = {}
+    for r in ent_f:
+        s_name = str(r.get("sitio") or "Sin Sitio").strip()
+        slot = ent_sitio_agg.setdefault(s_name, {"co2_ec": 0.0, "cantidad": 0.0})
+        slot["co2_ec"] += float(r.get("co2_ec") or 0)
+        slot["cantidad"] += float(r.get("cantidad") or 0)
+
+    top3_raw = sorted(
+        [(k, v) for k, v in ent_sitio_agg.items() if v["co2_ec"] > 0],
+        key=lambda kv: kv[1]["co2_ec"],
+        reverse=True,
+    )[:3]
+    top1_co2 = top3_raw[0][1]["co2_ec"] if top3_raw else 0.0
+    top3_sitios_co2 = [
+        {
+            "posicion": idx,
+            "sitio": s_name,
+            "co2_ec": round(vals["co2_ec"], 4),
+            "cantidad": round(vals["cantidad"], 2),
+            "porcentaje_vs_top1": round((vals["co2_ec"] / top1_co2) * 100.0, 1) if top1_co2 > 0 else 0.0,
+        }
+        for idx, (s_name, vals) in enumerate(top3_raw, start=1)
+    ]
+
     kpi_ent = {
         "cantidad_total": round(sum(float(r.get("cantidad") or 0) for r in ent_f), 2),
         "co2_ec": round(sum(float(r.get("co2_ec") or 0) for r in ent_f), 4),
@@ -496,6 +520,7 @@ def build_dashboard_payload(
         "agua_l": round(sum(float(r.get("agua_l") or 0) for r in ent_f), 2),
         "combustible_l": round(sum(float(r.get("combustible_l") or 0) for r in ent_f), 2),
         "registros": len(ent_f),
+        "top3_sitios_co2": top3_sitios_co2,
     }
 
     # Bloque B: KPIs de Salidas
@@ -559,6 +584,13 @@ def build_dashboard_payload(
         "kg_salidas": [round(mes_agg[m]["kg_salidas"], 2) for m in MESES_ORDEN],
     }
 
+    tendencia_mensual_entradas = {
+        "labels": MESES_ORDEN,
+        "labels_cortos": [m[:3] for m in MESES_ORDEN],
+        "co2_ec": [round(mes_agg[m]["co2_entradas"], 4) for m in MESES_ORDEN],
+        "cantidad": [round(mes_agg[m]["kg_entradas"], 2) for m in MESES_ORDEN],
+    }
+
     # Gráfica 3: Distribución por Tipo de Residuo
     res_agg: Dict[str, Dict[str, float]] = {}
     for r in ent_f:
@@ -588,6 +620,7 @@ def build_dashboard_payload(
         "graficas": {
             "desempeno_sitios": grafica_sitios,
             "evolucion_mensual": grafica_mensual,
+            "tendencia_mensual_entradas": tendencia_mensual_entradas,
             "distribucion_residuos": grafica_residuos,
         },
     }
