@@ -43,6 +43,8 @@
     .sidebar-collapsed .sidebar-brand-full { display: none !important; }
     .sidebar-collapsed .sidebar-brand-mini { display: flex !important; }
     .sidebar-collapsed .nav-btn { justify-content: center !important; padding-left: 0 !important; padding-right: 0 !important; }
+    .pres-slide { opacity: 0; transform: translateY(10px); transition: opacity 0.45s ease, transform 0.45s ease; }
+    .pres-slide.pres-slide-active { opacity: 1; transform: translateY(0); }
   </style>
 </head>
 <body class="bg-gradient-to-br from-[#F0F9FF] via-[#F8FAFC] to-[#F2FBF0] min-h-screen text-pt-dark antialiased">
@@ -66,7 +68,7 @@
   </div>
 
   <!-- LAYOUT PRINCIPAL CON SIDEBAR IZQUIERDO COLAPSABLE -->
-  <div class="flex min-h-screen relative">
+  <div id="app-shell" class="flex min-h-screen relative">
 
     <!-- OVERLAY MÓVIL -->
     <div id="mobile-overlay" onclick="toggleMobileSidebar(false)" class="hidden fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-30 lg:hidden"></div>
@@ -124,6 +126,12 @@
             class="nav-btn w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-semibold text-slate-600 hover:bg-pt-blueLight/60 hover:text-pt-blue transition-all cursor-pointer">
             <i data-lucide="sparkles" class="w-5 h-5 shrink-0"></i>
             <span class="sidebar-label truncate">Gráficos con IA</span>
+          </button>
+
+          <button onclick="openPresentationMode()" id="nav-presentation"
+            class="nav-btn w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-semibold text-slate-600 hover:bg-pt-greenLight/80 hover:text-pt-greenHover transition-all cursor-pointer">
+            <i data-lucide="presentation" class="w-5 h-5 shrink-0"></i>
+            <span class="sidebar-label truncate">Modo Presentación</span>
           </button>
         </nav>
       </div>
@@ -685,15 +693,297 @@
     </div>
   </div>
 
+  <!-- =================================================================== -->
+  <!-- MODO PRESENTACIÓN DINÁMICO (PANTALLA COMPLETA / SALA DE JUNTAS)     -->
+  <!-- =================================================================== -->
+  <div id="presentation-overlay" class="hidden fixed inset-0 z-[60] bg-gradient-to-br from-[#EDF7FF] via-[#F8FAFC] to-[#F0FBEB] flex flex-col justify-between overflow-hidden">
+
+    <!-- ENCABEZADO SUPERIOR DISCRETO + BOTONES FLOTANTES -->
+    <div class="w-full px-6 sm:px-10 py-4 bg-white/85 backdrop-blur-md border-b border-slate-200/80 flex items-center justify-between gap-4 shrink-0">
+      <div class="flex items-center gap-4 min-w-0">
+        <img src="/Logo.png" alt="Plastic Trade" class="h-10 sm:h-12 w-auto object-contain select-none"
+          onerror="this.classList.add('hidden');">
+        <div class="h-8 w-px bg-slate-200 hidden sm:block"></div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <span id="pres-slide-badge" class="px-2.5 py-0.5 rounded-full bg-pt-blueLight text-pt-blue text-[11px] font-extrabold uppercase tracking-wider">Diapositiva 1 / 3</span>
+            <span id="pres-demo-badge" class="hidden px-2.5 py-0.5 rounded-full bg-amber-500 text-white text-[11px] font-extrabold uppercase tracking-wider">MODO DEMO</span>
+          </div>
+          <h2 id="pres-slide-title" class="text-lg sm:text-2xl font-extrabold text-pt-dark tracking-tight truncate mt-0.5">
+            Impacto Ambiental de ENTRADAS
+          </h2>
+        </div>
+      </div>
+
+      <!-- CONTROLES SUPERIORES DERECHOS: PANTALLA COMPLETA + SALIR -->
+      <div class="flex items-center gap-2.5 shrink-0">
+        <button id="btn-pres-fullscreen" onclick="togglePresentationFullscreen()" title="Activar / Salir de Pantalla Completa"
+          class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/90 hover:bg-pt-blueLight/60 border border-slate-200 hover:border-pt-blue/50 text-xs font-bold text-slate-600 hover:text-pt-blue transition cursor-pointer shadow-2xs">
+          <i id="pres-fs-icon" data-lucide="maximize-2" class="w-4 h-4"></i>
+          <span class="hidden md:inline" id="pres-fs-text">Pantalla Completa</span>
+        </button>
+
+        <button id="btn-pres-exit" onclick="exitPresentationMode()" title="Salir de Presentación (ESC)"
+          class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900/85 hover:bg-rose-600 text-white text-xs font-bold shadow-md transition cursor-pointer">
+          <i data-lucide="x" class="w-4 h-4"></i>
+          <span>Salir de Presentación</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- ESCENARIO CENTRAL DE DIAPOSITIVAS -->
+    <div class="flex-1 overflow-y-auto px-5 sm:px-10 py-5 pb-28 flex items-start lg:items-center justify-center">
+      <div class="w-full max-w-7xl mx-auto">
+
+        <!-- ========================================================= -->
+        <!-- DIAPOSITIVA 1: IMPACTO AMBIENTAL DE ENTRADAS              -->
+        <!-- ========================================================= -->
+        <div id="pres-slide-0" class="pres-slide pres-slide-active space-y-5">
+          <!-- 6 KPIs DE ENTRADAS -->
+          <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3.5">
+            <div class="p-4 rounded-2xl bg-white border border-slate-200/80 shadow-sm">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-pt-muted block">Cantidad Recuperada</span>
+              <div id="pres-ent-cantidad" class="text-xl sm:text-2xl font-extrabold text-pt-dark mt-1.5">0.00 kg</div>
+            </div>
+            <div class="p-4 rounded-2xl bg-gradient-to-br from-pt-blueLight/80 to-white border border-pt-blue/30 shadow-sm">
+              <span class="text-[11px] font-extrabold uppercase tracking-wider text-pt-blue block">CO₂e Sin Emitir (EC)</span>
+              <div id="pres-ent-co2" class="text-xl sm:text-2xl font-extrabold text-pt-blue mt-1.5">0.00 tCO₂e</div>
+            </div>
+            <div class="p-4 rounded-2xl bg-gradient-to-br from-pt-greenLight/70 to-white border border-pt-green/30 shadow-sm">
+              <span class="text-[11px] font-extrabold uppercase tracking-wider text-pt-greenHover block">Árboles Sin Talar</span>
+              <div id="pres-ent-arboles" class="text-xl sm:text-2xl font-extrabold text-pt-dark mt-1.5">0.00</div>
+            </div>
+            <div class="p-4 rounded-2xl bg-white border border-slate-200/80 shadow-sm">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-pt-muted block">Energía Ahorrada</span>
+              <div id="pres-ent-energia" class="text-xl sm:text-2xl font-extrabold text-pt-dark mt-1.5">0.00 kW/hr</div>
+            </div>
+            <div class="p-4 rounded-2xl bg-white border border-slate-200/80 shadow-sm">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-pt-muted block">Agua No Consumida</span>
+              <div id="pres-ent-agua" class="text-xl sm:text-2xl font-extrabold text-pt-dark mt-1.5">0.00 L</div>
+            </div>
+            <div class="p-4 rounded-2xl bg-white border border-slate-200/80 shadow-sm">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-pt-muted block">Combustible Ahorrado</span>
+              <div id="pres-ent-combustible" class="text-xl sm:text-2xl font-extrabold text-pt-dark mt-1.5">0.00 L</div>
+            </div>
+          </div>
+
+          <!-- PODIO TOP 3 SITIOS + GRÁFICA DE LÍNEA MENSUAL -->
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div class="lg:col-span-5 bg-white border border-slate-200/80 rounded-3xl p-5 shadow-sm flex flex-col justify-between">
+              <div>
+                <div class="flex items-center justify-between gap-2 mb-4">
+                  <div class="flex items-center gap-2.5">
+                    <div class="w-9 h-9 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center">
+                      <i data-lucide="trophy" class="w-5 h-5"></i>
+                    </div>
+                    <div>
+                      <h3 class="text-base font-extrabold text-pt-dark">Top 3 Sitios — Ahorro de CO₂</h3>
+                      <p class="text-xs text-pt-muted">Líderes en mitigación de CO₂e por EC</p>
+                    </div>
+                  </div>
+                </div>
+                <div id="pres-top3-container" class="space-y-3.5"></div>
+              </div>
+            </div>
+
+            <div class="lg:col-span-7 bg-white border border-slate-200/80 rounded-3xl p-5 shadow-sm flex flex-col justify-between">
+              <div class="flex items-center justify-between mb-3">
+                <div>
+                  <h3 class="text-base font-extrabold text-pt-dark">Tendencia Mensual de CO₂e Sin Emitir (Entradas)</h3>
+                  <p class="text-xs text-pt-muted">Evolución cronológica de Ene a Dic</p>
+                </div>
+                <span class="px-3 py-1 rounded-full bg-pt-greenLight text-pt-greenHover text-xs font-extrabold">Ene – Dic</span>
+              </div>
+              <div class="h-72 sm:h-80 w-full relative">
+                <canvas id="presChartEntradasLinea"></canvas>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ========================================================= -->
+        <!-- DIAPOSITIVA 2: IMPACTO AMBIENTAL DE SALIDAS               -->
+        <!-- ========================================================= -->
+        <div id="pres-slide-1" class="hidden pres-slide space-y-6">
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <!-- CO2EC -->
+            <div class="p-7 rounded-3xl bg-white border-2 border-pt-blue/30 shadow-md flex flex-col justify-between">
+              <div class="flex items-center justify-between mb-4">
+                <span class="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-pt-blue">Con Economía Circular (CO₂EC)</span>
+                <div class="w-11 h-11 rounded-2xl bg-pt-blueLight text-pt-blue flex items-center justify-center"><i data-lucide="recycle" class="w-6 h-6"></i></div>
+              </div>
+              <div id="pres-sal-ec" class="text-3xl sm:text-4xl xl:text-5xl font-extrabold text-pt-dark tracking-tight">0.000 tCO₂e</div>
+              <p class="text-xs sm:text-sm text-pt-muted mt-3">Huella de carbono con película reciclada (0.8 kg CO₂e/kg)</p>
+            </div>
+
+            <!-- CO2sEC -->
+            <div class="p-7 rounded-3xl bg-white border border-slate-200 shadow-md flex flex-col justify-between">
+              <div class="flex items-center justify-between mb-4">
+                <span class="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-slate-600">Sin Economía Circular (CO₂sEC)</span>
+                <div class="w-11 h-11 rounded-2xl bg-slate-100 text-slate-600 flex items-center justify-center"><i data-lucide="factory" class="w-6 h-6"></i></div>
+              </div>
+              <div id="pres-sal-sec" class="text-3xl sm:text-4xl xl:text-5xl font-extrabold text-slate-700 tracking-tight">0.000 tCO₂e</div>
+              <p class="text-xs sm:text-sm text-pt-muted mt-3">Escenario tradicional resina virgen (1.997 kg CO₂e/kg)</p>
+            </div>
+
+            <!-- AHORRO NETO -->
+            <div class="p-7 rounded-3xl bg-gradient-to-br from-pt-greenLight via-emerald-50 to-white border-2 border-pt-green shadow-lg flex flex-col justify-between">
+              <div class="flex items-center justify-between mb-4">
+                <span class="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-pt-greenHover">CO₂e Sin Emitir (Ahorro Neto)</span>
+                <div class="w-11 h-11 rounded-2xl bg-pt-green text-white flex items-center justify-center"><i data-lucide="leaf" class="w-6 h-6"></i></div>
+              </div>
+              <div id="pres-sal-ahorro" class="text-3xl sm:text-4xl xl:text-5xl font-extrabold text-pt-greenHover tracking-tight">0.000 tCO₂e</div>
+              <p class="text-xs sm:text-sm text-emerald-800 font-semibold mt-3">Reducción directa: 59.9% menos emisiones de CO₂e</p>
+            </div>
+          </div>
+
+          <!-- VOLUMEN ENTREGADO + COMPARATIVA VISUAL -->
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div class="lg:col-span-5 p-6 rounded-3xl bg-white border border-slate-200/80 shadow-sm flex flex-col justify-between gap-4">
+              <div>
+                <span class="text-xs font-extrabold uppercase tracking-wider text-pt-blue">Volumen Total Entregado</span>
+                <h3 class="text-lg font-extrabold text-pt-dark mt-0.5">Resumen Operativo de Salidas</h3>
+              </div>
+              <div class="grid grid-cols-2 gap-4">
+                <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200/70">
+                  <span class="text-[11px] font-bold uppercase text-pt-muted">Peso Total</span>
+                  <div id="pres-sal-kg" class="text-2xl sm:text-3xl font-extrabold text-pt-dark mt-1">0.00 kg</div>
+                </div>
+                <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200/70">
+                  <span class="text-[11px] font-bold uppercase text-pt-muted">Piezas (PZ)</span>
+                  <div id="pres-sal-pz" class="text-2xl sm:text-3xl font-extrabold text-pt-dark mt-1">0</div>
+                </div>
+              </div>
+              <div class="flex items-center justify-between text-xs text-pt-muted pt-2 border-t border-slate-100">
+                <span id="pres-sal-entregas" class="font-bold text-pt-dark">0 entregas válidas</span>
+                <span>Fuente: RSC Sustainability, 2025, 3, 3166</span>
+              </div>
+            </div>
+
+            <div class="lg:col-span-7 p-6 rounded-3xl bg-white border border-slate-200/80 shadow-sm">
+              <h3 class="text-base font-extrabold text-pt-dark mb-1">Comparativa de Emisiones: Economía Circular vs. Tradicional</h3>
+              <p class="text-xs text-pt-muted mb-3">Toneladas de CO₂e totales del periodo filtrado</p>
+              <div class="h-56 w-full relative">
+                <canvas id="presChartSalidasResumen"></canvas>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ========================================================= -->
+        <!-- DIAPOSITIVA 3: ANÁLISIS COMPARATIVO GLOBAL                -->
+        <!-- ========================================================= -->
+        <div id="pres-slide-2" class="hidden pres-slide space-y-5">
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div class="lg:col-span-2 bg-white border border-slate-200/80 rounded-3xl p-5 shadow-sm">
+              <div class="flex items-center justify-between mb-2">
+                <div>
+                  <h3 class="text-base font-extrabold text-pt-dark">Desempeño por Sitio / Cliente</h3>
+                  <p class="text-xs text-pt-muted">Comparativa global de CO₂e evitado en Entradas vs. Salidas</p>
+                </div>
+                <span class="px-2.5 py-1 rounded-full bg-pt-blueLight text-pt-blue text-[11px] font-extrabold">Top 12</span>
+              </div>
+              <div class="h-64 sm:h-72 w-full relative">
+                <canvas id="presChartSitios"></canvas>
+              </div>
+            </div>
+
+            <div class="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-sm">
+              <h3 class="text-base font-extrabold text-pt-dark">Evolución Mensual (Ene – Dic)</h3>
+              <p class="text-xs text-pt-muted mb-2">Entradas vs. Salidas — CO₂e evitado</p>
+              <div class="h-60 w-full relative">
+                <canvas id="presChartMensual"></canvas>
+              </div>
+            </div>
+
+            <div class="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-sm">
+              <h3 class="text-base font-extrabold text-pt-dark">Distribución por Tipo de Residuo</h3>
+              <p class="text-xs text-pt-muted mb-2">Volumen recuperado por material (kg)</p>
+              <div class="h-60 w-full relative">
+                <canvas id="presChartResiduos"></canvas>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- BARRA INFERIOR FLOTANTE DE CONTROLES DE PROYECCIÓN -->
+    <div id="pres-controls-bar" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-[70] w-[95%] max-w-4xl bg-slate-900/90 text-white backdrop-blur-md rounded-2xl shadow-2xl border border-white/15 overflow-hidden">
+      <!-- BARRA DE PROGRESO VISUAL SUTIL -->
+      <div class="w-full h-1 bg-white/10">
+        <div id="pres-progress-bar" class="h-full bg-gradient-to-r from-pt-blue to-pt-green transition-[width] duration-100 ease-linear" style="width: 0%"></div>
+      </div>
+
+      <div class="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <!-- CONTROLES ANTERIOR / PAUSAR / SIGUIENTE + INDICADORES -->
+        <div class="flex items-center gap-2">
+          <button onclick="prevPresentationSlide()" title="Diapositiva anterior (←)"
+            class="p-2 rounded-xl bg-white/10 hover:bg-white/20 transition cursor-pointer">
+            <i data-lucide="chevron-left" class="w-4 h-4"></i>
+          </button>
+
+          <button id="btn-pres-pause" onclick="togglePresentationPause()" title="Pausar / Reanudar rotación (Espacio)"
+            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-pt-blue hover:bg-pt-blueHover font-bold transition cursor-pointer">
+            <i id="pres-pause-icon" data-lucide="pause" class="w-3.5 h-3.5"></i>
+            <span id="pres-pause-text">Pausar</span>
+          </button>
+
+          <button onclick="nextPresentationSlide()" title="Siguiente diapositiva (→)"
+            class="p-2 rounded-xl bg-white/10 hover:bg-white/20 transition cursor-pointer">
+            <i data-lucide="chevron-right" class="w-4 h-4"></i>
+          </button>
+
+          <!-- PUNTOS DE DIAPOSITIVAS -->
+          <div class="flex items-center gap-1.5 ml-1.5">
+            <button onclick="goToPresentationSlide(0)" id="pres-dot-0" class="w-2.5 h-2.5 rounded-full bg-pt-green transition-all cursor-pointer" title="Diapositiva 1: Entradas"></button>
+            <button onclick="goToPresentationSlide(1)" id="pres-dot-1" class="w-2.5 h-2.5 rounded-full bg-white/30 hover:bg-white/60 transition-all cursor-pointer" title="Diapositiva 2: Salidas"></button>
+            <button onclick="goToPresentationSlide(2)" id="pres-dot-2" class="w-2.5 h-2.5 rounded-full bg-white/30 hover:bg-white/60 transition-all cursor-pointer" title="Diapositiva 3: Global"></button>
+          </div>
+        </div>
+
+        <!-- SELECTOR RÁPIDO DE INTERVALO (10s / 15s / 30s) -->
+        <div class="flex items-center gap-1.5 bg-white/10 p-1 rounded-xl">
+          <span class="px-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-300 hidden sm:inline">Intervalo:</span>
+          <button onclick="setPresentationInterval(10)" id="pres-int-10" class="px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-300 hover:text-white transition cursor-pointer">10s</button>
+          <button onclick="setPresentationInterval(15)" id="pres-int-15" class="px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-white text-slate-900 transition cursor-pointer">15s</button>
+          <button onclick="setPresentationInterval(30)" id="pres-int-30" class="px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-300 hover:text-white transition cursor-pointer">30s</button>
+        </div>
+
+        <!-- INDICADOR DEL FILTRO ACTIVO EN PANTALLA -->
+        <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 text-[11px] font-semibold text-slate-100 max-w-xs truncate">
+          <i data-lucide="filter" class="w-3.5 h-3.5 text-pt-green shrink-0"></i>
+          <span id="pres-filter-indicator" class="truncate">Todos los Sitios • 2026</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script>
     // =====================================================
     // ESTADO GLOBAL Y PLUGIN DE FONDO BLANCO PARA PDF
     // =====================================================
     let isDemoMode = false;
+    let isPresentationMode = false;
     let currentSection = 'dashboard';
     let currentDbTab = 'entradas';
     let charts = { entradasLinea: null, sitios: null, mensual: null, residuos: null, ia: null };
+    let presCharts = { entradasLinea: null, salidasResumen: null, sitios: null, mensual: null, residuos: null };
+    let lastDashboardData = null;
     let cachedSchemaSql = '';
+
+    // Estado del Carrusel de Modo Presentación
+    let presSlideIndex = 0;
+    let presIntervalSec = 15;
+    let presPaused = false;
+    let presElapsedMs = 0;
+    let presTicker = null;
+    const PRES_SLIDE_TITLES = [
+      'Impacto Ambiental de ENTRADAS',
+      'Impacto Ambiental de SALIDAS',
+      'Análisis Comparativo Global'
+    ];
 
     const whiteBgPlugin = {
       id: 'customWhiteBg',
@@ -945,6 +1235,7 @@
         const res = await fetch(`/api/dashboard?${params.toString()}`);
         if (res.status === 401) { window.location.href = '/login'; return; }
         const data = await res.json();
+        lastDashboardData = data;
 
         // Actualizar opciones de filtros
         syncSelectOptions('filtro-sitio', data.filtros_disponibles.sitios, 'Todos los Sitios / Clientes');
@@ -1477,6 +1768,407 @@
         txt.textContent = 'Generar Reporte PDF';
       }
     }
+
+    // =====================================================
+    // MODO PRESENTACIÓN DINÁMICO (CARRUSEL 3 DIAPOSITIVAS)
+    // =====================================================
+    function buildPresentationFilterLabel() {
+      const f = getActiveFilters();
+      const parts = [];
+      parts.push(f.sitio ? f.sitio : 'Todos los Sitios');
+      if (f.mes) parts.push(f.mes);
+      if (f.residuo) parts.push(f.residuo);
+      parts.push(String(new Date().getFullYear()));
+      return parts.join(' • ');
+    }
+
+    async function openPresentationMode() {
+      toggleMobileSidebar(false);
+      isPresentationMode = true;
+      presPaused = false;
+      presSlideIndex = 0;
+      presElapsedMs = 0;
+
+      // Actualizar datos en vivo antes de proyectar
+      await loadDashboard();
+
+      // Ocultar shell principal y mostrar escenario de proyección
+      document.getElementById('app-shell').classList.add('hidden');
+      document.getElementById('demo-banner').classList.add('hidden');
+      document.getElementById('presentation-overlay').classList.remove('hidden');
+      document.body.classList.add('overflow-hidden');
+
+      document.getElementById('pres-demo-badge').classList.toggle('hidden', !isDemoMode);
+      document.getElementById('pres-filter-indicator').textContent = buildPresentationFilterLabel();
+
+      populatePresentationKPIs(lastDashboardData || {});
+      updatePauseButtonUI();
+      setPresentationInterval(presIntervalSec, false);
+      goToPresentationSlide(0);
+      startPresentationTimer();
+      lucide.createIcons();
+    }
+
+    function exitPresentationMode() {
+      if (!isPresentationMode) return;
+      isPresentationMode = false;
+      stopPresentationTimer();
+
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+
+      Object.keys(presCharts).forEach(k => {
+        if (presCharts[k]) {
+          presCharts[k].destroy();
+          presCharts[k] = null;
+        }
+      });
+
+      document.getElementById('presentation-overlay').classList.add('hidden');
+      document.getElementById('app-shell').classList.remove('hidden');
+      if (isDemoMode) document.getElementById('demo-banner').classList.remove('hidden');
+      document.body.classList.remove('overflow-hidden');
+
+      loadDashboard();
+    }
+
+    function togglePresentationFullscreen() {
+      if (!document.fullscreenElement) {
+        const target = document.getElementById('presentation-overlay') || document.documentElement;
+        if (target.requestFullscreen) {
+          target.requestFullscreen().catch(() => showToast('El navegador bloqueó pantalla completa automática.', 'warning'));
+        }
+      } else if (document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+    }
+
+    function syncFullscreenButtonUI() {
+      const isFs = Boolean(document.fullscreenElement);
+      const icon = document.getElementById('pres-fs-icon');
+      const txt = document.getElementById('pres-fs-text');
+      if (icon) icon.setAttribute('data-lucide', isFs ? 'minimize-2' : 'maximize-2');
+      if (txt) txt.textContent = isFs ? 'Salir Pantalla Completa' : 'Pantalla Completa';
+      lucide.createIcons();
+    }
+
+    function populatePresentationKPIs(data) {
+      const ent = data.entradas || {};
+      const sal = data.salidas || {};
+
+      // Diapositiva 1: KPIs de Entradas
+      document.getElementById('pres-ent-cantidad').textContent = `${fmt(ent.cantidad_total, 2)} kg`;
+      document.getElementById('pres-ent-co2').textContent = `${fmt(ent.co2_ec, 2)} tCO₂e`;
+      document.getElementById('pres-ent-arboles').textContent = fmt(ent.arboles, 2);
+      document.getElementById('pres-ent-energia').textContent = `${fmt(ent.energia_kw, 2)} kW/hr`;
+      document.getElementById('pres-ent-agua').textContent = `${fmt(ent.agua_l, 2)} L`;
+      document.getElementById('pres-ent-combustible').textContent = `${fmt(ent.combustible_l, 2)} L`;
+
+      // Podio Top 3 en Presentación
+      const top3 = ent.top3_sitios_co2 || [];
+      const top3El = document.getElementById('pres-top3-container');
+      if (!top3.length) {
+        top3El.innerHTML = `<div class="text-sm text-slate-400 py-10 text-center font-medium">Sin datos de sitios disponibles para los filtros actuales.</div>`;
+      } else {
+        const medalStyles = [
+          { badgeBg: 'bg-amber-100 text-amber-800 border-amber-300', barColor: 'from-amber-400 to-pt-green', cardBorder: 'border-amber-200 bg-amber-50/40', medal: '🥇 #1' },
+          { badgeBg: 'bg-slate-200 text-slate-700 border-slate-300', barColor: 'from-pt-blue to-sky-400', cardBorder: 'border-slate-200 bg-slate-50/50', medal: '🥈 #2' },
+          { badgeBg: 'bg-orange-100 text-orange-800 border-orange-300', barColor: 'from-emerald-400 to-teal-500', cardBorder: 'border-slate-200 bg-slate-50/50', medal: '🥉 #3' }
+        ];
+        top3El.innerHTML = top3.map((item, idx) => {
+          const st = medalStyles[idx] || medalStyles[2];
+          const pct = Math.max(0, Math.min(100, Number(item.porcentaje_vs_top1 || 0)));
+          return `
+            <div class="p-4 rounded-2xl border ${st.cardBorder}">
+              <div class="flex items-center justify-between gap-2 mb-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="px-2.5 py-0.5 rounded-lg border text-xs font-extrabold shrink-0 ${st.badgeBg}">${st.medal}</span>
+                  <span class="text-base font-extrabold text-pt-dark truncate">${item.sitio}</span>
+                </div>
+                <div class="text-right shrink-0">
+                  <span class="text-lg font-extrabold text-pt-greenHover">${fmt(item.co2_ec, 2)}</span>
+                  <span class="text-xs font-bold text-slate-500 ml-0.5">tCO₂e</span>
+                </div>
+              </div>
+              <div class="w-full h-3 bg-slate-200/70 rounded-full overflow-hidden">
+                <div class="h-full rounded-full bg-gradient-to-r ${st.barColor}" style="width: ${pct}%"></div>
+              </div>
+              <div class="flex items-center justify-between mt-1.5 text-xs font-semibold text-slate-500">
+                <span>${fmt(item.cantidad, 1)} kg recuperados</span>
+                <span>${fmt(pct, 1)}% respecto al #1</span>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      // Diapositiva 2: KPIs de Salidas
+      document.getElementById('pres-sal-ec').textContent = `${fmt(sal.ton_co2_ec, 3)} tCO₂e`;
+      document.getElementById('pres-sal-sec').textContent = `${fmt(sal.ton_co2_sec, 3)} tCO₂e`;
+      document.getElementById('pres-sal-ahorro').textContent = `${fmt(sal.ton_co2_sin_emitir, 3)} tCO₂e`;
+      document.getElementById('pres-sal-kg').textContent = `${fmt(sal.total_kg, 2)} kg`;
+      document.getElementById('pres-sal-pz').textContent = fmt(sal.total_piezas, 0);
+      document.getElementById('pres-sal-entregas').textContent = `${sal.registros || 0} entregas válidas`;
+    }
+
+    function renderPresentationChartsForSlide(slideIdx) {
+      const data = lastDashboardData || {};
+      const g = data.graficas || {};
+      const sal = data.salidas || {};
+
+      if (slideIdx === 0) {
+        const ctx = document.getElementById('presChartEntradasLinea');
+        if (!ctx) return;
+        if (presCharts.entradasLinea) presCharts.entradasLinea.destroy();
+        const t = g.tendencia_mensual_entradas || {};
+        const labelsCortos = (t.labels_cortos && t.labels_cortos.length)
+          ? t.labels_cortos
+          : ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+        const co2Vals = (t.co2_ec && t.co2_ec.length) ? t.co2_ec : labelsCortos.map(() => 0);
+
+        const c2d = ctx.getContext('2d');
+        const grad = c2d.createLinearGradient(0, 0, 0, 300);
+        grad.addColorStop(0, 'rgba(120, 190, 32, 0.36)');
+        grad.addColorStop(1, 'rgba(120, 190, 32, 0.02)');
+
+        presCharts.entradasLinea = new Chart(ctx, {
+          type: 'line',
+          data: {
+            labels: labelsCortos,
+            datasets: [{
+              label: 'CO₂e Sin Emitir por EC',
+              data: co2Vals,
+              borderColor: '#78BE20',
+              backgroundColor: grad,
+              fill: true,
+              tension: 0.35,
+              borderWidth: 3.5,
+              pointBackgroundColor: '#FFFFFF',
+              pointBorderColor: '#65A30D',
+              pointBorderWidth: 2.5,
+              pointRadius: 5
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
+            scales: {
+              y: { beginAtZero: true, grid: { color: '#F1F5F9' }, ticks: { font: { size: 12, weight: '600' } } },
+              x: { grid: { display: false }, ticks: { font: { size: 12, weight: '700' } } }
+            }
+          }
+        });
+      } else if (slideIdx === 1) {
+        const ctx = document.getElementById('presChartSalidasResumen');
+        if (!ctx) return;
+        if (presCharts.salidasResumen) presCharts.salidasResumen.destroy();
+        presCharts.salidasResumen = new Chart(ctx, {
+          type: 'bar',
+          data: {
+            labels: ['Sin Economía Circular (CO₂sEC)', 'Con Economía Circular (CO₂EC)', 'CO₂e Sin Emitir (Ahorro Neto)'],
+            datasets: [{
+              label: 'Toneladas CO₂e',
+              data: [
+                Number(sal.ton_co2_sec || 0),
+                Number(sal.ton_co2_ec || 0),
+                Number(sal.ton_co2_sin_emitir || 0)
+              ],
+              backgroundColor: ['#94A3B8', '#0088D6', '#78BE20'],
+              borderRadius: 10
+            }]
+          },
+          options: {
+            indexAxis: 'y',
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
+            scales: {
+              x: { beginAtZero: true, grid: { color: '#F1F5F9' }, title: { display: true, text: 'tCO₂e', font: { size: 12, weight: 'bold' } } },
+              y: { grid: { display: false }, ticks: { font: { size: 12, weight: '700' } } }
+            }
+          }
+        });
+      } else if (slideIdx === 2) {
+        // 1. Sitios
+        const ctxS = document.getElementById('presChartSitios');
+        if (ctxS) {
+          if (presCharts.sitios) presCharts.sitios.destroy();
+          const gs = g.desempeno_sitios || { labels: [], co2_entradas: [], co2_salidas: [] };
+          const hasS = gs.labels && gs.labels.length > 0;
+          presCharts.sitios = new Chart(ctxS, {
+            type: 'bar',
+            data: {
+              labels: hasS ? gs.labels : ['Sin datos'],
+              datasets: [
+                { label: 'Entradas: CO₂e (EC)', data: hasS ? gs.co2_entradas : [0], backgroundColor: '#0088D6', borderRadius: 6 },
+                { label: 'Salidas: tCO₂e Evitado', data: hasS ? gs.co2_salidas : [0], backgroundColor: '#78BE20', borderRadius: 6 }
+              ]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: { legend: { position: 'top', labels: { usePointStyle: true, font: { size: 12, weight: '600' } } } },
+              scales: { y: { beginAtZero: true, grid: { color: '#F1F5F9' } }, x: { grid: { display: false } } }
+            }
+          });
+        }
+        // 2. Mensual
+        const ctxM = document.getElementById('presChartMensual');
+        if (ctxM) {
+          if (presCharts.mensual) presCharts.mensual.destroy();
+          const gm = g.evolucion_mensual || { labels: [], co2_entradas: [], co2_salidas: [] };
+          presCharts.mensual = new Chart(ctxM, {
+            type: 'line',
+            data: {
+              labels: (gm.labels || []).map(m => m.slice(0, 3)),
+              datasets: [
+                { label: 'Entradas (CO₂e)', data: gm.co2_entradas || [], borderColor: '#0088D6', backgroundColor: 'rgba(0,136,214,0.12)', fill: true, tension: 0.35, borderWidth: 2.5 },
+                { label: 'Salidas (CO₂e)', data: gm.co2_salidas || [], borderColor: '#78BE20', backgroundColor: 'rgba(120,190,32,0.15)', fill: true, tension: 0.35, borderWidth: 2.5 }
+              ]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: { legend: { position: 'top', labels: { usePointStyle: true, font: { size: 11, weight: '600' } } } },
+              scales: { y: { beginAtZero: true, grid: { color: '#F1F5F9' } }, x: { grid: { display: false } } }
+            }
+          });
+        }
+        // 3. Residuos
+        const ctxR = document.getElementById('presChartResiduos');
+        if (ctxR) {
+          if (presCharts.residuos) presCharts.residuos.destroy();
+          const gr = g.distribucion_residuos || { labels: [], cantidades: [] };
+          const palette = ['#0088D6', '#78BE20', '#0EA5E9', '#10B981', '#F59E0B', '#6366F1', '#14B8A6', '#EC4899'];
+          const hasR = gr.labels && gr.labels.length > 0;
+          presCharts.residuos = new Chart(ctxR, {
+            type: 'doughnut',
+            data: {
+              labels: hasR ? gr.labels : ['Sin datos'],
+              datasets: [{
+                data: hasR ? gr.cantidades : [1],
+                backgroundColor: hasR ? gr.labels.map((_, i) => palette[i % palette.length]) : ['#E2E8F0'],
+                borderWidth: 2,
+                borderColor: '#FFFFFF'
+              }]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              cutout: '56%',
+              plugins: { legend: { position: 'right', labels: { usePointStyle: true, font: { size: 11, weight: '600' } } } }
+            }
+          });
+        }
+      }
+    }
+
+    function goToPresentationSlide(index) {
+      presSlideIndex = ((index % 3) + 3) % 3;
+      presElapsedMs = 0;
+      const bar = document.getElementById('pres-progress-bar');
+      if (bar) bar.style.width = '0%';
+
+      for (let i = 0; i < 3; i++) {
+        const el = document.getElementById(`pres-slide-${i}`);
+        const dot = document.getElementById(`pres-dot-${i}`);
+        if (i === presSlideIndex) {
+          el.classList.remove('hidden');
+          requestAnimationFrame(() => el.classList.add('pres-slide-active'));
+          dot.className = 'w-6 h-2.5 rounded-full bg-pt-green transition-all cursor-pointer';
+        } else {
+          el.classList.remove('pres-slide-active');
+          el.classList.add('hidden');
+          dot.className = 'w-2.5 h-2.5 rounded-full bg-white/30 hover:bg-white/60 transition-all cursor-pointer';
+        }
+      }
+
+      document.getElementById('pres-slide-badge').textContent = `Diapositiva ${presSlideIndex + 1} / 3`;
+      document.getElementById('pres-slide-title').textContent = PRES_SLIDE_TITLES[presSlideIndex];
+
+      // Renderizar gráficas de la diapositiva visible
+      setTimeout(() => renderPresentationChartsForSlide(presSlideIndex), 40);
+    }
+
+    function nextPresentationSlide() {
+      goToPresentationSlide(presSlideIndex + 1);
+    }
+
+    function prevPresentationSlide() {
+      goToPresentationSlide(presSlideIndex - 1);
+    }
+
+    function updatePauseButtonUI() {
+      const icon = document.getElementById('pres-pause-icon');
+      const txt = document.getElementById('pres-pause-text');
+      if (icon) icon.setAttribute('data-lucide', presPaused ? 'play' : 'pause');
+      if (txt) txt.textContent = presPaused ? 'Reanudar' : 'Pausar';
+      lucide.createIcons();
+    }
+
+    function togglePresentationPause() {
+      presPaused = !presPaused;
+      updatePauseButtonUI();
+    }
+
+    function setPresentationInterval(seconds, resetProgress = true) {
+      presIntervalSec = Number(seconds) || 15;
+      if (resetProgress) {
+        presElapsedMs = 0;
+        const bar = document.getElementById('pres-progress-bar');
+        if (bar) bar.style.width = '0%';
+      }
+      [10, 15, 30].forEach(sec => {
+        const btn = document.getElementById(`pres-int-${sec}`);
+        if (!btn) return;
+        btn.className = sec === presIntervalSec
+          ? 'px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-white text-slate-900 transition cursor-pointer'
+          : 'px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-300 hover:text-white transition cursor-pointer';
+      });
+    }
+
+    function startPresentationTimer() {
+      stopPresentationTimer();
+      const tickMs = 100;
+      presTicker = setInterval(() => {
+        if (!isPresentationMode || presPaused) return;
+        presElapsedMs += tickMs;
+        const totalMs = presIntervalSec * 1000;
+        const pct = Math.min(100, (presElapsedMs / totalMs) * 100);
+        const bar = document.getElementById('pres-progress-bar');
+        if (bar) bar.style.width = `${pct}%`;
+        if (presElapsedMs >= totalMs) {
+          nextPresentationSlide();
+        }
+      }, tickMs);
+    }
+
+    function stopPresentationTimer() {
+      if (presTicker) {
+        clearInterval(presTicker);
+        presTicker = null;
+      }
+    }
+
+    // Atajos de teclado y Fullscreen para Modo Presentación
+    document.addEventListener('keydown', (e) => {
+      if (!isPresentationMode) return;
+      if (e.key === 'Escape') {
+        exitPresentationMode();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        nextPresentationSlide();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        prevPresentationSlide();
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        togglePresentationPause();
+      }
+    });
+    document.addEventListener('fullscreenchange', syncFullscreenButtonUI);
 
     // =====================================================
     // VERIFICACIÓN PERIÓDICA DE SALUD DEL SERVIDOR

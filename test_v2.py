@@ -469,6 +469,45 @@ class TestPlasticTradeV2(unittest.TestCase):
         self.assertIn("0 registros nuevos guardados", sal2["mensaje"])
         self.assertIn("3 duplicados omitidos", sal2["mensaje"])
 
+    def test_10_modo_presentacion_dinamico(self):
+        """Valida existencia de Modo Presentación en sidebar, carrusel 3 diapositivas y controles flotantes."""
+        with open("Home.html", "r", encoding="utf-8") as f:
+            html = f.read()
+
+        # 1. Botón en menú lateral izquierdo
+        self.assertIn('id="nav-presentation"', html)
+        self.assertIn("Modo Presentación", html)
+        self.assertIn("openPresentationMode()", html)
+
+        # 2. Overlay pantalla completa + Fullscreen API + ESC + Salir de Presentación
+        self.assertIn('id="presentation-overlay"', html)
+        self.assertIn("Salir de Presentación", html)
+        self.assertIn("togglePresentationFullscreen()", html)
+        self.assertIn("requestFullscreen", html)
+        self.assertIn("e.key === 'Escape'", html)
+
+        # 3. 3 Diapositivas ejecutivas
+        self.assertIn('id="pres-slide-0"', html)
+        self.assertIn('id="pres-slide-1"', html)
+        self.assertIn('id="pres-slide-2"', html)
+        self.assertIn('id="pres-top3-container"', html)
+        self.assertIn('id="presChartEntradasLinea"', html)
+        self.assertIn('id="pres-sal-ec"', html)
+        self.assertIn('id="pres-sal-sec"', html)
+        self.assertIn('id="pres-sal-ahorro"', html)
+        self.assertIn('id="presChartSitios"', html)
+        self.assertIn('id="presChartMensual"', html)
+        self.assertIn('id="presChartResiduos"', html)
+
+        # 4. Controles de proyección flotantes (Anterior, Siguiente, Pausar, 10s/15s/30s, barra progreso, filtro)
+        self.assertIn('id="pres-controls-bar"', html)
+        self.assertIn('id="pres-progress-bar"', html)
+        self.assertIn('id="pres-int-10"', html)
+        self.assertIn('id="pres-int-15"', html)
+        self.assertIn('id="pres-int-30"', html)
+        self.assertIn("let presIntervalSec = 15;", html)
+        self.assertIn('id="pres-filter-indicator"', html)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
