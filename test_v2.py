@@ -508,6 +508,68 @@ class TestPlasticTradeV2(unittest.TestCase):
         self.assertIn("let presIntervalSec = 15;", html)
         self.assertIn('id="pres-filter-indicator"', html)
 
+    def test_11_login_redireccion_y_animacion_entrada(self):
+        """Valida login AJAX + form POST, flag one-shot just_logged_in y cortina corporativa Plastic Trade."""
+        # 1. Login AJAX (fetch) -> 200 JSON {ok: True, redirect: "/"} + entrada inmediata a Home.html
+        ajax_client = TestClient(app)
+        res_ajax = ajax_client.post(
+            "/login",
+            json={"username": "admin", "password": "PlasticTrade2026!"},
+            headers={"Accept": "application/json"},
+        )
+        self.assertEqual(res_ajax.status_code, 200)
+        body = res_ajax.json()
+        self.assertTrue(body.get("ok"))
+        self.assertEqual(body.get("redirect"), "/")
+        set_cookie_hdr = res_ajax.headers.get("set-cookie", "").lower()
+        self.assertIn("httponly", set_cookie_hdr)
+        self.assertIn("samesite=lax", set_cookie_hdr)
+        self.assertIn("path=/", set_cookie_hdr)
+
+        # Primera carga de / tras login debe mostrar Home.html con __PT_JUST_LOGGED_IN__ = true y no-store
+        res_home_1 = ajax_client.get("/")
+        self.assertEqual(res_home_1.status_code, 200)
+        self.assertIn("no-store", res_home_1.headers.get("cache-control", "").lower())
+        self.assertIn("Dashboard Ambiental", res_home_1.text)
+        self.assertIn("window.__PT_JUST_LOGGED_IN__ = true;", res_home_1.text)
+
+        # Segunda carga de / (recarga normal) consume el flag -> false (no repite animación)
+        res_home_2 = ajax_client.get("/")
+        self.assertEqual(res_home_2.status_code, 200)
+        self.assertIn("window.__PT_JUST_LOGGED_IN__ = false;", res_home_2.text)
+
+        # 2. Login por formulario HTML tradicional -> 303 Redirect a / + just_logged_in consumido una vez
+        form_client = TestClient(app)
+        res_form = form_client.post(
+            "/login",
+            data={"username": "admin", "password": "PlasticTrade2026!"},
+            headers={"Accept": "text/html"},
+            follow_redirects=False,
+        )
+        self.assertEqual(res_form.status_code, 303)
+        self.assertEqual(res_form.headers.get("location"), "/")
+
+        res_after_form = form_client.get("/")
+        self.assertEqual(res_after_form.status_code, 200)
+        self.assertIn("Dashboard Ambiental", res_after_form.text)
+        self.assertIn("window.__PT_JUST_LOGGED_IN__ = true;", res_after_form.text)
+
+        # 3. Verificar elementos en login.html y Home.html
+        with open("login.html", "r", encoding="utf-8") as f:
+            login_html = f.read()
+        self.assertIn("credentials: 'same-origin'", login_html)
+        self.assertIn("window.location.replace(", login_html)
+
+        with open("Home.html", "r", encoding="utf-8") as f:
+            home_html = f.read()
+        self.assertIn('id="pt-entrance-overlay"', home_html)
+        self.assertIn("#0B1914", home_html)
+        self.assertIn("#10B981", home_html)
+        self.assertIn("translateY(-100%)", home_html)
+        self.assertIn("1.3s", home_html)
+        self.assertIn("0.65s", home_html)
+        self.assertIn("cubic-bezier(0.16, 1, 0.3, 1)", home_html)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

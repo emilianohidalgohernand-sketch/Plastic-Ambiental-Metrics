@@ -22,7 +22,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.middleware.sessions import SessionMiddleware
 from pydantic import BaseModel
 from supabase import Client, ClientOptions, create_client
 import openai
@@ -192,7 +193,10 @@ async def security_middleware(request: Request, call_next):
     if path == "/":
         login_path = BASE_DIR / "login.html"
         if login_path.exists():
-            return FileResponse(login_path, media_type="text/html")
+            resp = FileResponse(login_path, media_type="text/html")
+            resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            resp.headers["Pragma"] = "no-cache"
+            return resp
         return RedirectResponse(url="/login", status_code=303)
 
     accept = request.headers.get("accept", "")
@@ -204,6 +208,16 @@ async def security_middleware(request: Request, call_next):
         content={"detail": "Acceso no autorizado. Inicie sesión en Plastic Trade.", "authenticated": False},
         headers={"WWW-Authenticate": 'Basic realm="Plastic Trade"'},
     )
+
+
+# SessionMiddleware registrado después para envolver security_middleware y exponer request.session
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=SECRET_KEY,
+    same_site="lax",
+    path="/",
+    max_age=86400 * 7,
+)
 
 
 # ==========================================
@@ -1032,12 +1046,34 @@ class LoginPayload(BaseModel):
     password: Optional[str] = None
 
 
-@app.get("/", response_class=FileResponse)
-async def serve_home():
+@app.get("/", response_class=HTMLResponse)
+async def serve_home(request: Request):
     home_path = BASE_DIR / "Home.html"
     if not home_path.exists():
         raise HTTPException(status_code=404, detail="Home.html no encontrado")
-    return FileResponse(home_path, media_type="text/html")
+
+    # Consumir flag de sesión de un solo uso para disparar la animación de entrada corporativa
+    just_logged_in = False
+    try:
+        just_logged_in = bool(request.session.pop("just_logged_in", False))
+    except Exception:
+        just_logged_in = False
+
+    html = home_path.read_text(encoding="utf-8")
+    if just_logged_in:
+        html = html.replace(
+            "window.__PT_JUST_LOGGED_IN__ = false;",
+            "window.__PT_JUST_LOGGED_IN__ = true;",
+            1,
+        )
+
+    return HTMLResponse(
+        content=html,
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+        },
+    )
 
 
 @app.get("/Logo.png", response_class=FileResponse)
@@ -1069,27 +1105,43 @@ async def serve_login(request: Request):
     login_path = BASE_DIR / "login.html"
     if not login_path.exists():
         raise HTTPException(status_code=404, detail="login.html no encontrado")
-    return FileResponse(login_path, media_type="text/html")
+    resp = FileResponse(login_path, media_type="text/html")
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    resp.headers["Pragma"] = "no-cache"
+    return resp
 
 
 @app.post("/login")
 @app.post("/api/login")
-async def login_handler(request: Request, payload: Optional[LoginPayload] = None):
+async def login_handler(request: Request):
     user = ""
     pwd = ""
-    if payload and payload.username and payload.password:
-        user = payload.username
-        pwd = payload.password
-    else:
+    content_type = (request.headers.get("content-type") or "").lower()
+    accept = (request.headers.get("accept") or "").lower()
+    is_ajax = (
+        "application/json" in content_type
+        or "application/json" in accept
+        or request.headers.get("x-requested-with", "").lower() == "xmlhttprequest"
+    )
+
+    if "application/json" in content_type:
         try:
             body = await request.json()
             user = body.get("username", "")
             pwd = body.get("password", "")
         except Exception:
+            pass
+    else:
+        try:
+            form = await request.form()
+            user = form.get("username", "")
+            pwd = form.get("password", "")
+        except Exception:
             try:
-                form = await request.form()
-                user = form.get("username", "")
-                pwd = form.get("password", "")
+                body = await request.json()
+                user = body.get("username", "")
+                pwd = body.get("password", "")
+                is_ajax = True
             except Exception:
                 pass
 
@@ -1097,12 +1149,28 @@ async def login_handler(request: Request, payload: Optional[LoginPayload] = None
     valid_pass = os.getenv("APP_PASSWORD") or "PlasticTrade2026!"
 
     if hmac.compare_digest(str(user).strip(), valid_user) and hmac.compare_digest(str(pwd), valid_pass):
-        token = create_session_token(str(user).strip())
-        accept = request.headers.get("accept", "")
-        if "text/html" in accept and "application/json" not in accept:
-            resp = RedirectResponse(url="/", status_code=303)
+        clean_user = str(user).strip()
+        token = create_session_token(clean_user)
+        try:
+            request.session["just_logged_in"] = True
+            request.session["user"] = clean_user
+        except Exception:
+            pass
+
+        if is_ajax:
+            resp = JSONResponse(
+                {
+                    "ok": True,
+                    "success": True,
+                    "redirect": "/",
+                    "message": "Autenticación exitosa",
+                    "user": clean_user,
+                },
+                status_code=200,
+            )
         else:
-            resp = JSONResponse({"success": True, "message": "Autenticación exitosa", "user": str(user).strip()})
+            resp = RedirectResponse(url="/", status_code=303)
+
         resp.set_cookie(
             key=SESSION_COOKIE_NAME,
             value=token,
@@ -1113,13 +1181,12 @@ async def login_handler(request: Request, payload: Optional[LoginPayload] = None
         )
         return resp
 
-    accept = request.headers.get("accept", "")
-    if "text/html" in accept and "application/json" not in accept:
+    if not is_ajax and "text/html" in accept:
         return RedirectResponse(url="/login?error=1", status_code=303)
 
     return JSONResponse(
         status_code=401,
-        content={"detail": "Usuario o contraseña incorrectos. Verifica tus credenciales.", "success": False},
+        content={"ok": False, "success": False, "detail": "Usuario o contraseña incorrectos. Verifica tus credenciales."},
     )
 
 
@@ -1128,12 +1195,16 @@ async def login_handler(request: Request, payload: Optional[LoginPayload] = None
 @app.get("/api/logout")
 @app.post("/api/logout")
 async def logout_handler(request: Request):
-    accept = request.headers.get("accept", "")
+    try:
+        request.session.clear()
+    except Exception:
+        pass
+    accept = (request.headers.get("accept") or "").lower()
     if "text/html" in accept or request.method == "GET":
         resp = RedirectResponse(url="/login", status_code=303)
     else:
-        resp = JSONResponse({"success": True, "message": "Sesión cerrada exitosamente"})
-    resp.delete_cookie(key=SESSION_COOKIE_NAME, path="/", httponly=True)
+        resp = JSONResponse({"ok": True, "success": True, "message": "Sesión cerrada exitosamente"})
+    resp.delete_cookie(key=SESSION_COOKIE_NAME, path="/", httponly=True, samesite="lax")
     return resp
 
 

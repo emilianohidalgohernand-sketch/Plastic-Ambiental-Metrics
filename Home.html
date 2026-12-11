@@ -45,9 +45,109 @@
     .sidebar-collapsed .nav-btn { justify-content: center !important; padding-left: 0 !important; padding-right: 0 !important; }
     .pres-slide { opacity: 0; transform: translateY(10px); transition: opacity 0.45s ease, transform 0.45s ease; }
     .pres-slide.pres-slide-active { opacity: 1; transform: translateY(0); }
+
+    /* ======================================================= */
+    /* ANIMACIÓN DE ENTRADA CORPORATIVA (CURTAIN REVEAL)       */
+    /* ======================================================= */
+    #pt-entrance-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 40%, #133227 0%, #0B1914 62%, #06100C 100%);
+      transform: translateY(0);
+      transition: transform 0.65s cubic-bezier(0.16, 1, 0.3, 1);
+      will-change: transform;
+    }
+    #pt-entrance-overlay.pt-entrance-active {
+      display: flex;
+    }
+    #pt-entrance-overlay.pt-entrance-reveal {
+      transform: translateY(-100%);
+    }
+    @keyframes ptLogoReveal {
+      0% { opacity: 0; transform: scale(0.92); filter: drop-shadow(0 0 0 rgba(16, 185, 129, 0)); }
+      65% { opacity: 1; transform: scale(1.0); filter: drop-shadow(0 0 28px rgba(16, 185, 129, 0.35)); }
+      100% { opacity: 1; transform: scale(1); filter: drop-shadow(0 0 18px rgba(16, 185, 129, 0.22)); }
+    }
+    @keyframes ptProgressFill {
+      0% { transform: scaleX(0); }
+      100% { transform: scaleX(1); }
+    }
+    .pt-entrance-brand {
+      animation: ptLogoReveal 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    .pt-entrance-bar-fill {
+      transform-origin: left center;
+      transform: scaleX(0);
+      animation: ptProgressFill 1.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
   </style>
+  <script>
+    // Flag inyectado por el servidor (consumido una sola vez tras POST /login)
+    window.__PT_JUST_LOGGED_IN__ = false;
+  </script>
 </head>
 <body class="bg-gradient-to-br from-[#F0F9FF] via-[#F8FAFC] to-[#F2FBF0] min-h-screen text-pt-dark antialiased">
+
+  <!-- CAPA DE ENTRADA CORPORATIVA PLASTIC TRADE (PRELOADER / CURTAIN REVEAL) -->
+  <div id="pt-entrance-overlay" aria-hidden="true">
+    <div class="pt-entrance-brand flex flex-col items-center text-center px-6">
+      <div class="px-6 py-4 rounded-3xl bg-white/95 shadow-2xl shadow-emerald-950/60 border border-emerald-400/20 mb-6">
+        <img src="/Logo.png" alt="PLASTIC TRADE" class="h-16 sm:h-20 w-auto object-contain select-none"
+          onerror="this.classList.add('hidden'); document.getElementById('pt-ent-logo-fallback').classList.remove('hidden');">
+        <div id="pt-ent-logo-fallback" class="hidden brand-font text-3xl font-bold tracking-wider">
+          <span class="text-pt-blue">PLASTIC</span> <span class="text-pt-green">TRADE</span>
+        </div>
+      </div>
+
+      <h2 class="brand-font text-2xl sm:text-3xl font-bold tracking-[0.22em] text-white uppercase">
+        PLASTIC TRADE
+      </h2>
+      <p class="text-xs sm:text-sm font-semibold tracking-[0.26em] uppercase text-emerald-400/90 mt-1.5">
+        Smart Packaging &amp; Ambiental
+      </p>
+
+      <!-- BARRA DE PROGRESO FINA ESMERALDA (#10B981) -->
+      <div class="w-56 sm:w-72 h-1 rounded-full bg-white/10 overflow-hidden mt-8">
+        <div class="pt-entrance-bar-fill w-full h-full rounded-full" style="background: linear-gradient(90deg, #10B981 0%, #34D399 100%); box-shadow: 0 0 12px rgba(16, 185, 129, 0.7);"></div>
+      </div>
+      <span class="text-[11px] font-medium tracking-widest uppercase text-emerald-200/60 mt-3">
+        Cargando métricas ambientales...
+      </span>
+    </div>
+  </div>
+  <script>
+    (function initCorporateEntrance() {
+      let shouldRun = Boolean(window.__PT_JUST_LOGGED_IN__);
+      try {
+        if (sessionStorage.getItem('pt_show_entrance') === '1') {
+          shouldRun = true;
+          sessionStorage.removeItem('pt_show_entrance');
+        }
+      } catch (_) {}
+
+      const overlay = document.getElementById('pt-entrance-overlay');
+      if (!overlay) return;
+
+      if (shouldRun) {
+        overlay.classList.add('pt-entrance-active');
+        // Mantener cortina mientras corre la barra de 1.3s y se cargan los datos en segundo plano
+        setTimeout(() => {
+          overlay.classList.add('pt-entrance-reveal');
+          setTimeout(() => {
+            overlay.classList.remove('pt-entrance-active', 'pt-entrance-reveal');
+            overlay.style.display = 'none';
+          }, 680);
+        }, 1320);
+      } else {
+        overlay.style.display = 'none';
+      }
+    })();
+  </script>
 
   <!-- BANNER MODO DEMO (VISIBLE SOLO CUANDO DEMO ESTÁ ACTIVO) -->
   <div id="demo-banner" class="hidden sticky top-0 z-50 bg-amber-500 text-white px-4 py-2 shadow-md">

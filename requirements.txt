@@ -5,5 +5,6 @@ supabase
 openai
 python-dotenv
 python-multipart
+itsdangerous
 reportlab
 pillow

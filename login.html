@@ -171,6 +171,17 @@
     </div>
   </main>
 
+  <!-- CORTINA DE TRANSICIÓN SUAVE HACIA EL DASHBOARD -->
+  <div id="login-transition-curtain" class="fixed inset-0 z-[9999] pointer-events-none opacity-0 transition-opacity duration-300 flex items-center justify-center"
+       style="background: radial-gradient(circle at 50% 40%, #122E24 0%, #0B1914 65%, #06100C 100%);">
+    <div class="text-center space-y-3 transform scale-95 transition-transform duration-300" id="login-transition-content">
+      <div class="inline-flex items-center justify-center px-5 py-3 rounded-2xl bg-white/95 shadow-2xl">
+        <img src="/Logo.png" alt="Plastic Trade" class="h-12 w-auto object-contain" onerror="this.classList.add('hidden');">
+      </div>
+      <p class="text-xs font-bold tracking-[0.28em] uppercase text-emerald-400">Acceso Autorizado</p>
+    </div>
+  </div>
+
   <!-- PIE DE PÁGINA CORPORATIVO -->
   <footer class="w-full max-w-md mx-auto text-center py-4 mt-2">
     <p class="text-[11px] font-semibold text-slate-400">
@@ -239,21 +250,42 @@
       try {
         const response = await fetch('/login', {
           method: 'POST',
+          credentials: 'same-origin',
           headers: {
             'Content-Type': 'application/json',
-            'Accept': 'application/json'
+            'Accept': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest'
           },
           body: JSON.stringify({ username, password })
         });
 
-        if (response.ok) {
+        const data = await response.json().catch(() => ({}));
+
+        if (response.ok && (data.ok || data.success)) {
           btnText.textContent = '¡Acceso concedido!';
-          // Redirigir al dashboard
-          window.location.href = '/';
+          try {
+            sessionStorage.setItem('pt_show_entrance', '1');
+          } catch (_) {}
+
+          // Transición suave a la cortina corporativa y redirección automática sin recarga manual
+          const curtain = document.getElementById('login-transition-curtain');
+          const content = document.getElementById('login-transition-content');
+          if (curtain) {
+            curtain.classList.remove('pointer-events-none', 'opacity-0');
+            curtain.classList.add('opacity-100');
+          }
+          if (content) {
+            content.classList.remove('scale-95');
+            content.classList.add('scale-100');
+          }
+
+          const targetUrl = data.redirect || '/';
+          setTimeout(() => {
+            window.location.replace(targetUrl);
+          }, 260);
         } else {
-          const errData = await response.json().catch(() => ({}));
           errorAlert.classList.remove('hidden');
-          errorMsg.textContent = errData.detail || 'Usuario o contraseña incorrectos. Verifica tus credenciales.';
+          errorMsg.textContent = data.detail || 'Usuario o contraseña incorrectos. Verifica tus credenciales.';
           submitBtn.disabled = false;
           btnText.textContent = 'Ingresar al Portal';
           btnIcon.classList.remove('hidden');
