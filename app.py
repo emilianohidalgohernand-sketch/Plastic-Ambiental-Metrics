@@ -709,35 +709,47 @@ def build_dashboard_payload(
         "kg_salidas": [round(v["kg_salidas"], 2) for _, v in top_sitios],
     }
 
-    # Gráfica 2: Evolución Mensual (Enero a Diciembre)
-    mes_agg = {
-        m: {"co2_entradas": 0.0, "co2_salidas": 0.0, "kg_entradas": 0.0, "kg_salidas": 0.0}
+    # Agregación mensual cronológica (Enero a Diciembre) separando Entradas y Salidas
+    mes_ent_agg = {
+        m: {"co2_entradas": 0.0, "kg_entradas": 0.0}
         for m in MESES_ORDEN
     }
     for r in ent_f:
         m = str(r.get("mes") or "")
-        if m in mes_agg:
-            mes_agg[m]["co2_entradas"] += _ent_co2(r)
-            mes_agg[m]["kg_entradas"] += float(r.get("cantidad") or 0)
+        if m in mes_ent_agg:
+            mes_ent_agg[m]["co2_entradas"] += _ent_co2(r)
+            mes_ent_agg[m]["kg_entradas"] += float(r.get("cantidad") or 0)
+
+    # Gráfica 2: Comparativa de Emisiones en Salidas: Sin Economía Circular (tCO2sEC) vs. Con Economía Circular (tCO2EC)
+    mes_sal_agg = {
+        m: {"ton_co2_sec": 0.0, "ton_co2_ec": 0.0, "ton_co2_sin_emitir": 0.0, "total_kg": 0.0}
+        for m in MESES_ORDEN
+    }
     for r in sal_f:
         m = str(r.get("mes") or "")
-        if m in mes_agg:
-            mes_agg[m]["co2_salidas"] += float(r.get("ton_co2_sin_emitir") or 0)
-            mes_agg[m]["kg_salidas"] += float(r.get("total_kg") or 0)
+        if m in mes_sal_agg:
+            sec_v = float(r.get("ton_co2_sec") or 0)
+            ec_v = float(r.get("ton_co2_ec") or 0)
+            ahorro_v = float(r.get("ton_co2_sin_emitir") if r.get("ton_co2_sin_emitir") is not None else (sec_v - ec_v))
+            mes_sal_agg[m]["ton_co2_sec"] += sec_v
+            mes_sal_agg[m]["ton_co2_ec"] += ec_v
+            mes_sal_agg[m]["ton_co2_sin_emitir"] += ahorro_v
+            mes_sal_agg[m]["total_kg"] += float(r.get("total_kg") or 0)
 
-    grafica_mensual = {
+    comparativa_salidas_mensual = {
         "labels": MESES_ORDEN,
-        "co2_entradas": [round(mes_agg[m]["co2_entradas"], 3) for m in MESES_ORDEN],
-        "co2_salidas": [round(mes_agg[m]["co2_salidas"], 3) for m in MESES_ORDEN],
-        "kg_entradas": [round(mes_agg[m]["kg_entradas"], 2) for m in MESES_ORDEN],
-        "kg_salidas": [round(mes_agg[m]["kg_salidas"], 2) for m in MESES_ORDEN],
+        "labels_cortos": [m[:3] for m in MESES_ORDEN],
+        "ton_co2_sec": [round(mes_sal_agg[m]["ton_co2_sec"], 3) for m in MESES_ORDEN],
+        "ton_co2_ec": [round(mes_sal_agg[m]["ton_co2_ec"], 3) for m in MESES_ORDEN],
+        "ton_co2_sin_emitir": [round(mes_sal_agg[m]["ton_co2_sin_emitir"], 3) for m in MESES_ORDEN],
+        "total_kg": [round(mes_sal_agg[m]["total_kg"], 2) for m in MESES_ORDEN],
     }
 
     tendencia_mensual_entradas = {
         "labels": MESES_ORDEN,
         "labels_cortos": [m[:3] for m in MESES_ORDEN],
-        "co2_ec": [round(mes_agg[m]["co2_entradas"], 4) for m in MESES_ORDEN],
-        "cantidad": [round(mes_agg[m]["kg_entradas"], 2) for m in MESES_ORDEN],
+        "co2_ec": [round(mes_ent_agg[m]["co2_entradas"], 4) for m in MESES_ORDEN],
+        "cantidad": [round(mes_ent_agg[m]["kg_entradas"], 2) for m in MESES_ORDEN],
     }
 
     # Gráfica 3: Distribución por Tipo de Residuo (en kilogramos)
@@ -762,10 +774,10 @@ def build_dashboard_payload(
         "unidad": "kg",
     }
 
-    # Visibilidad condicional de gráficas comparativas
+    # Visibilidad condicional de gráficas
     tiene_entradas = len(ent_f) > 0
     tiene_salidas = len(sal_f) > 0
-    mostrar_evolucion_mensual = tiene_entradas and tiene_salidas
+    mostrar_comparativa_salidas = tiene_salidas
     mostrar_desempeno_sitios = (len(sitios_seleccionados) != 1) and (len(sitio_agg) >= 2)
 
     return {
@@ -781,7 +793,7 @@ def build_dashboard_payload(
         },
         "visibilidad_graficas": {
             "mostrar_desempeno_sitios": mostrar_desempeno_sitios,
-            "mostrar_evolucion_mensual": mostrar_evolucion_mensual,
+            "mostrar_comparativa_salidas": mostrar_comparativa_salidas,
             "sitios_activos_count": len(sitio_agg),
             "sitios_seleccionados": sitios_seleccionados,
             "tiene_entradas": tiene_entradas,
@@ -789,7 +801,7 @@ def build_dashboard_payload(
         },
         "graficas": {
             "desempeno_sitios": grafica_sitios,
-            "evolucion_mensual": grafica_mensual,
+            "comparativa_salidas_mensual": comparativa_salidas_mensual,
             "tendencia_mensual_entradas": tendencia_mensual_entradas,
             "distribucion_residuos": grafica_residuos,
         },

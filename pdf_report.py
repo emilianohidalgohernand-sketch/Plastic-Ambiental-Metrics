@@ -399,16 +399,21 @@ def generar_pdf_ejecutivo(
     graficas_data = dashboard_data.get("graficas") or {}
     sitios_labels = (graficas_data.get("desempeno_sitios") or {}).get("labels") or []
     mostrar_sitios = vis.get("mostrar_desempeno_sitios", len(sitios_labels) >= 2)
-    mostrar_mensual = vis.get(
-        "mostrar_evolucion_mensual",
-        (int(ent.get("registros") or 0) > 0 and int(sal.get("registros") or 0) > 0),
+    mostrar_comparativa_salidas = vis.get(
+        "mostrar_comparativa_salidas",
+        int(sal.get("registros") or 0) > 0,
     )
 
     chart_specs = []
     if mostrar_sitios:
         chart_specs.append(("chart_sitios", "Desempeño Ambiental por Sitio / Cliente (tCO2e)"))
-    if mostrar_mensual:
-        chart_specs.append(("chart_mensual", "Evolución Mensual (Entradas vs. Salidas — tCO2e)"))
+    if mostrar_comparativa_salidas:
+        chart_specs.append(
+            (
+                "chart_comparativa_salidas",
+                "Comparativa de Emisiones en Salidas: Sin Economía Circular vs. Con Economía Circular (tCO2e)",
+            )
+        )
     chart_specs.append(("chart_residuos", "Distribución por Tipo de Residuo (kg)"))
     chart_specs.append(("chart_ia", "Gráfico Analítico Generado con IA"))
 

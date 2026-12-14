@@ -571,14 +571,17 @@
               </div>
             </div>
 
-            <!-- GRÁFICA 2: EVOLUCIÓN MENSUAL (CONDICIONAL: SOLO SI HAY ENTRADAS Y SALIDAS) -->
-            <div id="card-chart-mensual" class="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-sm">
-              <div class="mb-3">
-                <h3 class="text-base font-extrabold text-pt-dark">Evolución Mensual (Entradas vs. Salidas)</h3>
-                <p class="text-xs text-pt-muted">Tendencia mensual de tCO2e evitado separando Entradas y Salidas (Ene – Dic).</p>
+            <!-- GRÁFICA 2: COMPARATIVA DE EMISIONES EN SALIDAS (CONDICIONAL: SOLO SI HAY SALIDAS) -->
+            <div id="card-chart-salidas-comp" class="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-sm">
+              <div class="flex items-start justify-between gap-2 mb-3">
+                <div>
+                  <h3 class="text-base font-extrabold text-pt-dark">2. Comparativa de Emisiones en Salidas: Sin Economía Circular vs. Con Economía Circular (tCO2e)</h3>
+                  <p class="text-xs text-pt-muted">Comparativa mensual de tCO2sEC vs. tCO2EC y ahorro neto en salidas (Ene – Dic).</p>
+                </div>
+                <span class="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full shrink-0">tCO2e</span>
               </div>
               <div class="h-72 w-full relative">
-                <canvas id="chartMensual"></canvas>
+                <canvas id="chartSalidasComparativa"></canvas>
               </div>
             </div>
 
@@ -751,8 +754,8 @@
               <button onclick="usarPromptIA('Compara el CO2 evitado de Playo vs Cono en Quaker Nau')" class="px-3 py-1.5 rounded-full bg-slate-100 hover:bg-pt-blueLight hover:text-pt-blue text-xs font-semibold text-slate-600 transition cursor-pointer">
                 "Compara el CO2 evitado de Playo vs Cono en Quaker Nau"
               </button>
-              <button onclick="usarPromptIA('Evolución mensual de CO2 sin emitir en Entradas vs Salidas')" class="px-3 py-1.5 rounded-full bg-slate-100 hover:bg-pt-blueLight hover:text-pt-blue text-xs font-semibold text-slate-600 transition cursor-pointer">
-                "Evolución mensual de CO2 sin emitir en Entradas vs Salidas"
+              <button onclick="usarPromptIA('Comparativa mensual de CO2sEC vs CO2EC en Salidas')" class="px-3 py-1.5 rounded-full bg-slate-100 hover:bg-pt-blueLight hover:text-pt-blue text-xs font-semibold text-slate-600 transition cursor-pointer">
+                "Comparativa mensual de CO2sEC vs CO2EC en Salidas"
               </button>
               <button onclick="usarPromptIA('Top sitios por árboles sin talar en barras')" class="px-3 py-1.5 rounded-full bg-slate-100 hover:bg-pt-blueLight hover:text-pt-blue text-xs font-semibold text-slate-600 transition cursor-pointer">
                 "Top sitios por árboles sin talar"
@@ -1005,11 +1008,11 @@
               </div>
             </div>
 
-            <div id="pres-card-mensual" class="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-sm">
-              <h3 class="text-base font-extrabold text-pt-dark">Evolución Mensual (Entradas vs. Salidas)</h3>
-              <p class="text-xs text-pt-muted mb-2">Entradas vs. Salidas — tCO2e evitado (Ene – Dic)</p>
+            <div id="pres-card-salidas-comp" class="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-sm">
+              <h3 class="text-base font-extrabold text-pt-dark">2. Comparativa de Emisiones en Salidas: Sin Economía Circular vs. Con Economía Circular (tCO2e)</h3>
+              <p class="text-xs text-pt-muted mb-2">Emisiones tCO2sEC vs. tCO2EC y ahorro neto mensual (Ene – Dic)</p>
               <div class="h-60 w-full relative">
-                <canvas id="presChartMensual"></canvas>
+                <canvas id="presChartSalidasComp"></canvas>
               </div>
             </div>
 
@@ -1085,8 +1088,8 @@
     let isPresentationMode = false;
     let currentSection = 'dashboard';
     let currentDbTab = 'entradas';
-    let charts = { entradasLinea: null, sitios: null, mensual: null, residuos: null, ia: null };
-    let presCharts = { entradasLinea: null, salidasResumen: null, sitios: null, mensual: null, residuos: null };
+    let charts = { entradasLinea: null, sitios: null, salidasComp: null, residuos: null, ia: null };
+    let presCharts = { entradasLinea: null, salidasResumen: null, sitios: null, salidasComp: null, residuos: null };
     let lastDashboardData = null;
     let cachedSchemaSql = '';
     let availableSitios = [];
@@ -1491,15 +1494,15 @@
         // Visibilidad condicional de gráficas comparativas
         const vis = data.visibilidad_graficas || {};
         const showSitios = Boolean(vis.mostrar_desempeno_sitios);
-        const showMensual = Boolean(vis.mostrar_evolucion_mensual);
+        const showSalidasComp = Boolean(vis.mostrar_comparativa_salidas);
 
         const cardSitios = document.getElementById('card-chart-sitios');
-        const cardMensual = document.getElementById('card-chart-mensual');
+        const cardSalidasComp = document.getElementById('card-chart-salidas-comp');
         const cardResiduos = document.getElementById('card-chart-residuos');
 
         if (cardSitios) cardSitios.classList.toggle('hidden', !showSitios);
-        if (cardMensual) cardMensual.classList.toggle('hidden', !showMensual);
-        if (cardResiduos) cardResiduos.classList.toggle('lg:col-span-2', !showMensual);
+        if (cardSalidasComp) cardSalidasComp.classList.toggle('hidden', !showSalidasComp);
+        if (cardResiduos) cardResiduos.classList.toggle('lg:col-span-2', !showSalidasComp);
 
         if (showSitios) {
           renderChartSitios(data.graficas.desempeno_sitios);
@@ -1508,11 +1511,11 @@
           charts.sitios = null;
         }
 
-        if (showMensual) {
-          renderChartMensual(data.graficas.evolucion_mensual);
-        } else if (charts.mensual) {
-          charts.mensual.destroy();
-          charts.mensual = null;
+        if (showSalidasComp) {
+          renderChartSalidasComparativa(data.graficas.comparativa_salidas_mensual);
+        } else if (charts.salidasComp) {
+          charts.salidasComp.destroy();
+          charts.salidasComp = null;
         }
 
         renderChartResiduos(data.graficas.distribucion_residuos);
@@ -1682,43 +1685,64 @@
       });
     }
 
-    function renderChartMensual(g) {
-      const ctx = document.getElementById('chartMensual');
-      if (charts.mensual) charts.mensual.destroy();
-      charts.mensual = new Chart(ctx, {
-        type: 'line',
+    function renderChartSalidasComparativa(g) {
+      const ctx = document.getElementById('chartSalidasComparativa');
+      if (!ctx) return;
+      if (charts.salidasComp) charts.salidasComp.destroy();
+
+      const labelsCompletos = (g && g.labels && g.labels.length) ? g.labels : ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+      const labelsCortos = (g && g.labels_cortos && g.labels_cortos.length) ? g.labels_cortos : labelsCompletos.map(m => m.slice(0, 3));
+      const secVals = (g && g.ton_co2_sec) ? g.ton_co2_sec : labelsCortos.map(() => 0);
+      const ecVals = (g && g.ton_co2_ec) ? g.ton_co2_ec : labelsCortos.map(() => 0);
+      const ahorroVals = (g && g.ton_co2_sin_emitir) ? g.ton_co2_sin_emitir : secVals.map((v, i) => Math.max(0, v - (ecVals[i] || 0)));
+
+      charts.salidasComp = new Chart(ctx, {
+        type: 'bar',
         data: {
-          labels: g.labels.map(m => m.slice(0, 3)),
+          labels: labelsCortos,
           datasets: [
             {
-              label: 'Entradas (CO2e EC)',
-              data: g.co2_entradas,
-              borderColor: '#0088D6',
-              backgroundColor: 'rgba(0, 136, 214, 0.12)',
-              fill: true,
-              tension: 0.35,
-              borderWidth: 2.5,
-              pointRadius: 3.5
+              label: 'Emisiones Sin Economía Circular (tCO2sEC)',
+              data: secVals,
+              backgroundColor: 'rgba(239, 68, 68, 0.58)',
+              borderColor: '#DC2626',
+              borderWidth: 1,
+              borderRadius: 6
             },
             {
-              label: 'Salidas (tCO2e Sin Emitir)',
-              data: g.co2_salidas,
-              borderColor: '#78BE20',
-              backgroundColor: 'rgba(120, 190, 32, 0.14)',
-              fill: true,
-              tension: 0.35,
-              borderWidth: 2.5,
-              pointRadius: 3.5
+              label: 'Emisiones Con Economía Circular (tCO2EC)',
+              data: ecVals,
+              backgroundColor: '#10B981',
+              borderColor: '#059669',
+              borderWidth: 1,
+              borderRadius: 6
             }
           ]
         },
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          plugins: { legend: { position: 'top', labels: { usePointStyle: true, font: { family: 'Plus Jakarta Sans', size: 11, weight: '600' } } } },
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { position: 'top', labels: { usePointStyle: true, font: { family: 'Plus Jakarta Sans', size: 11, weight: '600' } } },
+            tooltip: {
+              backgroundColor: '#0F172A',
+              padding: 10,
+              cornerRadius: 10,
+              callbacks: {
+                title: (items) => labelsCompletos[items[0].dataIndex] || items[0].label,
+                label: (item) => ` ${item.dataset.label}: ${fmt(item.raw, 3)} tCO2e`,
+                afterBody: (items) => {
+                  const idx = items[0].dataIndex;
+                  const ahorro = Number(ahorroVals[idx] || 0);
+                  return `\n Ahorro Neto (tCO2e Sin Emitir): ${fmt(ahorro, 3)} tCO2e`;
+                }
+              }
+            }
+          },
           scales: {
-            y: { beginAtZero: true, grid: { color: '#F1F5F9' } },
-            x: { grid: { display: false } }
+            y: { beginAtZero: true, grid: { color: '#F1F5F9' }, title: { display: true, text: 'tCO2e', font: { size: 11, weight: 'bold' }, color: '#475569' } },
+            x: { grid: { display: false }, ticks: { font: { family: 'Plus Jakarta Sans', size: 11, weight: '600' } } }
           }
         }
       });
@@ -1991,7 +2015,7 @@
       const chartImages = {};
       if (charts.entradasLinea) chartImages.chart_entradas_linea = charts.entradasLinea.toBase64Image('image/png', 1.0);
       if (vis.mostrar_desempeno_sitios && charts.sitios) chartImages.chart_sitios = charts.sitios.toBase64Image('image/png', 1.0);
-      if (vis.mostrar_evolucion_mensual && charts.mensual) chartImages.chart_mensual = charts.mensual.toBase64Image('image/png', 1.0);
+      if (vis.mostrar_comparativa_salidas && charts.salidasComp) chartImages.chart_comparativa_salidas = charts.salidasComp.toBase64Image('image/png', 1.0);
       if (charts.residuos) chartImages.chart_residuos = charts.residuos.toBase64Image('image/png', 1.0);
       if (charts.ia) chartImages.chart_ia = charts.ia.toBase64Image('image/png', 1.0);
 
@@ -2260,14 +2284,14 @@
       } else if (slideIdx === 2) {
         const vis = data.visibilidad_graficas || {};
         const showSitios = Boolean(vis.mostrar_desempeno_sitios);
-        const showMensual = Boolean(vis.mostrar_evolucion_mensual);
+        const showSalidasComp = Boolean(vis.mostrar_comparativa_salidas);
 
         const pCardSitios = document.getElementById('pres-card-sitios');
-        const pCardMensual = document.getElementById('pres-card-mensual');
+        const pCardSalidasComp = document.getElementById('pres-card-salidas-comp');
         const pCardResiduos = document.getElementById('pres-card-residuos');
         if (pCardSitios) pCardSitios.classList.toggle('hidden', !showSitios);
-        if (pCardMensual) pCardMensual.classList.toggle('hidden', !showMensual);
-        if (pCardResiduos) pCardResiduos.classList.toggle('lg:col-span-2', !showMensual);
+        if (pCardSalidasComp) pCardSalidasComp.classList.toggle('hidden', !showSalidasComp);
+        if (pCardResiduos) pCardResiduos.classList.toggle('lg:col-span-2', !showSalidasComp);
 
         // 1. Sitios (solo si >= 2 sitios)
         const ctxS = document.getElementById('presChartSitios');
@@ -2292,24 +2316,37 @@
             }
           });
         }
-        // 2. Mensual (solo si hay Entradas Y Salidas)
-        const ctxM = document.getElementById('presChartMensual');
-        if (presCharts.mensual) { presCharts.mensual.destroy(); presCharts.mensual = null; }
-        if (showMensual && ctxM) {
-          const gm = g.evolucion_mensual || { labels: [], co2_entradas: [], co2_salidas: [] };
-          presCharts.mensual = new Chart(ctxM, {
-            type: 'line',
+        // 2. Comparativa Emisiones en Salidas: Sin Economía Circular vs. Con Economía Circular (solo si hay Salidas)
+        const ctxSC = document.getElementById('presChartSalidasComp');
+        if (presCharts.salidasComp) { presCharts.salidasComp.destroy(); presCharts.salidasComp = null; }
+        if (showSalidasComp && ctxSC) {
+          const gsc = g.comparativa_salidas_mensual || { labels: [], labels_cortos: [], ton_co2_sec: [], ton_co2_ec: [], ton_co2_sin_emitir: [] };
+          const labelsFull = gsc.labels || [];
+          const labelsShort = (gsc.labels_cortos && gsc.labels_cortos.length) ? gsc.labels_cortos : labelsFull.map(m => m.slice(0, 3));
+          const ahorroVals = gsc.ton_co2_sin_emitir || [];
+          presCharts.salidasComp = new Chart(ctxSC, {
+            type: 'bar',
             data: {
-              labels: (gm.labels || []).map(m => m.slice(0, 3)),
+              labels: labelsShort,
               datasets: [
-                { label: 'Entradas (tCO2e)', data: gm.co2_entradas || [], borderColor: '#0088D6', backgroundColor: 'rgba(0,136,214,0.12)', fill: true, tension: 0.35, borderWidth: 2.5 },
-                { label: 'Salidas (tCO2e)', data: gm.co2_salidas || [], borderColor: '#78BE20', backgroundColor: 'rgba(120,190,32,0.15)', fill: true, tension: 0.35, borderWidth: 2.5 }
+                { label: 'Emisiones Sin Economía Circular (tCO2sEC)', data: gsc.ton_co2_sec || [], backgroundColor: 'rgba(239, 68, 68, 0.58)', borderColor: '#DC2626', borderWidth: 1, borderRadius: 6 },
+                { label: 'Emisiones Con Economía Circular (tCO2EC)', data: gsc.ton_co2_ec || [], backgroundColor: '#10B981', borderColor: '#059669', borderWidth: 1, borderRadius: 6 }
               ]
             },
             options: {
               responsive: true,
               maintainAspectRatio: false,
-              plugins: { legend: { position: 'top', labels: { usePointStyle: true, font: { size: 11, weight: '600' } } } },
+              interaction: { mode: 'index', intersect: false },
+              plugins: {
+                legend: { position: 'top', labels: { usePointStyle: true, font: { size: 11, weight: '600' } } },
+                tooltip: {
+                  callbacks: {
+                    title: (items) => labelsFull[items[0].dataIndex] || items[0].label,
+                    label: (item) => ` ${item.dataset.label}: ${fmt(item.raw, 3)} tCO2e`,
+                    afterBody: (items) => `\n Ahorro Neto (tCO2e Sin Emitir): ${fmt(ahorroVals[items[0].dataIndex] || 0, 3)} tCO2e`
+                  }
+                }
+              },
               scales: { y: { beginAtZero: true, grid: { color: '#F1F5F9' }, title: { display: true, text: 'tCO2e', font: { size: 11, weight: 'bold' } } }, x: { grid: { display: false } } }
             }
           });

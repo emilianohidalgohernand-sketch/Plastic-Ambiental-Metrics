@@ -268,7 +268,7 @@ class TestPlasticTradeV2(unittest.TestCase):
         self.assertAlmostEqual(dash["entradas"]["cantidad_total"], 17500.0, places=2)
         self.assertAlmostEqual(dash["salidas"]["total_kg"], 2200.0, places=2)
         self.assertTrue(len(dash["graficas"]["desempeno_sitios"]["labels"]) >= 2)
-        self.assertEqual(len(dash["graficas"]["evolucion_mensual"]["labels"]), 12)
+        self.assertEqual(len(dash["graficas"]["comparativa_salidas_mensual"]["labels"]), 12)
         self.assertEqual(len(dash["graficas"]["distribucion_residuos"]["labels"]), 3)
 
         # Filtros simultáneos (Sitio=Quaker Nau, Residuo=Cono)
@@ -504,7 +504,7 @@ class TestPlasticTradeV2(unittest.TestCase):
         self.assertIn('id="pres-sal-sec"', html)
         self.assertIn('id="pres-sal-ahorro"', html)
         self.assertIn('id="presChartSitios"', html)
-        self.assertIn('id="presChartMensual"', html)
+        self.assertIn('id="presChartSalidasComp"', html)
         self.assertIn('id="presChartResiduos"', html)
 
         # 4. Controles de proyección flotantes (Anterior, Siguiente, Pausar, 10s/15s/30s, barra progreso, filtro)
@@ -605,21 +605,32 @@ class TestPlasticTradeV2(unittest.TestCase):
         )
         self.assertEqual(res_up.status_code, 200)
 
-        # Con solo Entradas (sin Salidas): co2_ec en toneladas (40.0 tCO2e) y Evolución Mensual OCULTA
+        # Con solo Entradas (sin Salidas): co2_ec en toneladas (40.0 tCO2e) y Comparativa Salidas OCULTA
         dash_only_ent = self.client.get("/api/dashboard?demo=true").json()
         self.assertAlmostEqual(dash_only_ent["entradas"]["co2_ec"], 40.0, places=4)
         self.assertAlmostEqual(dash_only_ent["entradas"]["top3_sitios_co2"][0]["co2_ec"], 35.0, places=4)
         self.assertAlmostEqual(dash_only_ent["graficas"]["tendencia_mensual_entradas"]["co2_ec"][0], 35.0, places=4)
         self.assertEqual(dash_only_ent["graficas"]["distribucion_residuos"]["unidad"], "kg")
         self.assertEqual(dash_only_ent["graficas"]["distribucion_residuos"]["total_kg"], 14000.0)
-        self.assertFalse(dash_only_ent["visibilidad_graficas"]["mostrar_evolucion_mensual"])
+        self.assertFalse(dash_only_ent["visibilidad_graficas"]["mostrar_comparativa_salidas"])
         self.assertTrue(dash_only_ent["visibilidad_graficas"]["mostrar_desempeno_sitios"])
 
-        # 2. Al cargar también Salidas -> Evolución Mensual VISIBLE
+        # 2. Al cargar también Salidas -> Comparativa Salidas (tCO2sEC vs tCO2EC) VISIBLE con orden Ene..Dic
         self.assertEqual(self.client.post("/api/demo/simular").status_code, 200)
         dash_both = self.client.get("/api/dashboard?demo=true").json()
-        self.assertTrue(dash_both["visibilidad_graficas"]["mostrar_evolucion_mensual"])
+        self.assertTrue(dash_both["visibilidad_graficas"]["mostrar_comparativa_salidas"])
         self.assertTrue(dash_both["visibilidad_graficas"]["mostrar_desempeno_sitios"])
+        comp_sal = dash_both["graficas"]["comparativa_salidas_mensual"]
+        self.assertEqual(
+            comp_sal["labels_cortos"],
+            ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"],
+        )
+        self.assertGreater(comp_sal["ton_co2_sec"][0], comp_sal["ton_co2_ec"][0])
+        self.assertAlmostEqual(
+            comp_sal["ton_co2_sin_emitir"][0],
+            round(comp_sal["ton_co2_sec"][0] - comp_sal["ton_co2_ec"][0], 3),
+            places=2,
+        )
         # Verificar que Quaker Nau demo (64750 + 5031.6 + 10564.8 + 74550 + 6109.8 + 77350 kg = 238356.2 kg -> 238.3562 tCO2e)
         self.assertAlmostEqual(dash_both["entradas"]["top3_sitios_co2"][0]["co2_ec"], 238.3562, places=3)
 
@@ -646,18 +657,22 @@ class TestPlasticTradeV2(unittest.TestCase):
 
         res_pdf_2 = self.client.post(
             "/api/reporte/pdf",
-            json={"sitios": ["Quaker Nau", "Alpura La Venta"], "demo": True, "charts": {"chart_sitios": png_1x1, "chart_mensual": png_1x1, "chart_residuos": png_1x1}},
+            json={"sitios": ["Quaker Nau", "Alpura La Venta"], "demo": True, "charts": {"chart_sitios": png_1x1, "chart_comparativa_salidas": png_1x1, "chart_residuos": png_1x1}},
         )
         self.assertEqual(res_pdf_2.status_code, 200)
         self.assertGreater(len(res_pdf_2.content), len(res_pdf_1.content))
 
-        # 6. Verificar controles multiselect y contenedores condicionales en Home.html
+        # 6. Verificar controles multiselect, nueva gráfica 2 y ausencia de antigua gráfica cruzada en Home.html
         with open("Home.html", "r", encoding="utf-8") as f:
             html = f.read()
         self.assertIn('id="sitio-multiselect"', html)
         self.assertIn('id="card-chart-sitios"', html)
-        self.assertIn('id="card-chart-mensual"', html)
+        self.assertIn('id="card-chart-salidas-comp"', html)
+        self.assertIn('id="chartSalidasComparativa"', html)
         self.assertIn('id="card-chart-residuos"', html)
+        self.assertNotIn("chartMensual", html)
+        self.assertNotIn("presChartMensual", html)
+        self.assertNotIn("Evolución Mensual (Entradas vs. Salidas)", html)
 
 
 if __name__ == "__main__":
