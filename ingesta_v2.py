@@ -497,23 +497,25 @@ def parse_salidas_excel(
 
 def generar_datos_demo() -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """Genera un conjunto realista y balanceado para el Modo Demo Excel sin alterar Supabase."""
+    # co2_sin_emitir_ec almacenado en kg (igual que Datos entradas PT 2026.xlsx);
+    # el dashboard divide entre 1000 para mostrar toneladas (tCO2e).
     demo_entradas_raw = [
-        ("Quaker Nau", 2026, "Playo", "Enero", 18500, 64.75, 0, 0, 0, 0),
-        ("Quaker Nau", 2026, "Cono", "Enero", 4200, 5.0316, 71.4, 17640, 117600, 1344),
-        ("Quaker Nau", 2026, "Cartón", "Febrero", 12400, 10.5648, 210.8, 52080, 347200, 3968),
-        ("Quaker Nau", 2026, "Playo", "Febrero", 21300, 74.55, 0, 0, 0, 0),
-        ("Quaker Nau", 2026, "Cono", "Marzo", 5100, 6.1098, 86.7, 21420, 142800, 1632),
-        ("Alpura La Venta", 2026, "Playo", "Enero", 16200, 56.7, 0, 0, 0, 0),
-        ("Alpura La Venta", 2026, "Cono", "Febrero", 3600, 4.3128, 61.2, 15120, 100800, 1152),
-        ("Alpura La Venta", 2026, "Tarima", "Marzo", 8750, 1.75, 0, 0, 0, 0),
-        ("Alpura La Venta", 2026, "Playo", "Abril", 19800, 69.3, 0, 0, 0, 0),
-        ("Pernod SMO", 2026, "Cartón", "Enero", 9500, 8.094, 161.5, 39900, 266000, 3040),
-        ("Pernod SMO", 2026, "Playo", "Marzo", 14900, 52.15, 0, 0, 0, 0),
-        ("Pernod SMO", 2026, "Chatarra", "Abril", 6200, 16.492, 0, 0, 0, 0),
-        ("MXCD05", 2026, "Playo", "Mayo", 24600, 86.1, 0, 0, 0, 0),
-        ("MXCD05", 2026, "Cono", "Mayo", 6400, 7.6672, 108.8, 26880, 179200, 2048),
-        ("MXCD05", 2026, "Cartón", "Junio", 15200, 12.9504, 258.4, 63840, 425600, 4864),
-        ("Quaker Nau", 2026, "Playo", "Junio", 22100, 77.35, 0, 0, 0, 0),
+        ("Quaker Nau", 2026, "Playo", "Enero", 18500, 64750.0, 0, 0, 0, 0),
+        ("Quaker Nau", 2026, "Cono", "Enero", 4200, 5031.6, 71.4, 17640, 117600, 1344),
+        ("Quaker Nau", 2026, "Cartón", "Febrero", 12400, 10564.8, 210.8, 52080, 347200, 3968),
+        ("Quaker Nau", 2026, "Playo", "Febrero", 21300, 74550.0, 0, 0, 0, 0),
+        ("Quaker Nau", 2026, "Cono", "Marzo", 5100, 6109.8, 86.7, 21420, 142800, 1632),
+        ("Alpura La Venta", 2026, "Playo", "Enero", 16200, 56700.0, 0, 0, 0, 0),
+        ("Alpura La Venta", 2026, "Cono", "Febrero", 3600, 4312.8, 61.2, 15120, 100800, 1152),
+        ("Alpura La Venta", 2026, "Tarima", "Marzo", 8750, 1750.0, 0, 0, 0, 0),
+        ("Alpura La Venta", 2026, "Playo", "Abril", 19800, 69300.0, 0, 0, 0, 0),
+        ("Pernod SMO", 2026, "Cartón", "Enero", 9500, 8094.0, 161.5, 39900, 266000, 3040),
+        ("Pernod SMO", 2026, "Playo", "Marzo", 14900, 52150.0, 0, 0, 0, 0),
+        ("Pernod SMO", 2026, "Chatarra", "Abril", 6200, 16492.0, 0, 0, 0, 0),
+        ("MXCD05", 2026, "Playo", "Mayo", 24600, 86100.0, 0, 0, 0, 0),
+        ("MXCD05", 2026, "Cono", "Mayo", 6400, 7667.2, 108.8, 26880, 179200, 2048),
+        ("MXCD05", 2026, "Cartón", "Junio", 15200, 12950.4, 258.4, 63840, 425600, 4864),
+        ("Quaker Nau", 2026, "Playo", "Junio", 22100, 77350.0, 0, 0, 0, 0),
     ]
     entradas = []
     for idx, row in enumerate(demo_entradas_raw, start=1):

@@ -394,13 +394,25 @@ def generar_pdf_ejecutivo(
     story.append(P(sal_vol_text, subtitle_style))
     story.append(Spacer(1, 8))
 
-    # 5. GRÁFICAS RENDERIZADAS
-    chart_specs = [
-        ("chart_sitios", "1. Desempeño Ambiental por Sitio / Cliente"),
-        ("chart_mensual", "2. Evolución Mensual (Entradas vs. Salidas)"),
-        ("chart_residuos", "3. Distribución por Tipo de Residuo"),
-        ("chart_ia", "4. Gráfico Analítico Generado con IA"),
-    ]
+    # 5. GRÁFICAS RENDERIZADAS (CON VISIBILIDAD CONDICIONAL Y TABLA DE RESIDUOS EN KG)
+    vis = dashboard_data.get("visibilidad_graficas") or {}
+    graficas_data = dashboard_data.get("graficas") or {}
+    sitios_labels = (graficas_data.get("desempeno_sitios") or {}).get("labels") or []
+    mostrar_sitios = vis.get("mostrar_desempeno_sitios", len(sitios_labels) >= 2)
+    mostrar_mensual = vis.get(
+        "mostrar_evolucion_mensual",
+        (int(ent.get("registros") or 0) > 0 and int(sal.get("registros") or 0) > 0),
+    )
+
+    chart_specs = []
+    if mostrar_sitios:
+        chart_specs.append(("chart_sitios", "Desempeño Ambiental por Sitio / Cliente (tCO2e)"))
+    if mostrar_mensual:
+        chart_specs.append(("chart_mensual", "Evolución Mensual (Entradas vs. Salidas — tCO2e)"))
+    chart_specs.append(("chart_residuos", "Distribución por Tipo de Residuo (kg)"))
+    chart_specs.append(("chart_ia", "Gráfico Analítico Generado con IA"))
+
+    chart_num = 1
     for key, titulo in chart_specs:
         img_data = charts.get(key)
         if not img_data:
@@ -409,11 +421,66 @@ def generar_pdf_ejecutivo(
         if rl_img:
             rendered_any_chart = True
             block = [
-                P(titulo, ref_title_style),
+                P(f"{chart_num}. {titulo}", ref_title_style),
                 rl_img,
                 Spacer(1, 8),
             ]
             story.append(KeepTogether(block))
+            chart_num += 1
+
+    # Resumen tabular en kilogramos (kg) de Distribución por Tipo de Residuo
+    dist_res = graficas_data.get("distribucion_residuos") or {}
+    res_labels = dist_res.get("labels") or []
+    res_kgs = dist_res.get("cantidades") or []
+    res_co2s = dist_res.get("co2_ec") or []
+    res_total_kg = sum(float(x or 0) for x in res_kgs)
+    if res_labels:
+        res_rows = [[
+            P("<b>Tipo de Residuo</b>", kpi_label_style),
+            P("<b>Cantidad Recuperada (kg)</b>", kpi_label_style),
+            P("<b>% Participación</b>", kpi_label_style),
+            P("<b>CO2e Sin Emitir (tCO2e)</b>", kpi_label_style),
+        ]]
+        for idx, r_name in enumerate(res_labels):
+            kg_v = float(res_kgs[idx] if idx < len(res_kgs) else 0)
+            co2_v = float(res_co2s[idx] if idx < len(res_co2s) else 0)
+            pct_v = (kg_v / res_total_kg * 100.0) if res_total_kg > 0 else 0.0
+            res_rows.append([
+                P(f"<b>{r_name}</b>", subtitle_style),
+                P(f"{_fmt_num(kg_v, 2)} kg", subtitle_style),
+                P(f"{_fmt_num(pct_v, 1)}%", subtitle_style),
+                P(f"{_fmt_num(co2_v, 3)} tCO2e", subtitle_style),
+            ])
+        res_rows.append([
+            P("<b>TOTAL</b>", subtitle_style),
+            P(f"<b>{_fmt_num(res_total_kg, 2)} kg</b>", subtitle_style),
+            P("<b>100.0%</b>", subtitle_style),
+            P(f"<b>{_fmt_num(sum(float(x or 0) for x in res_co2s), 3)} tCO2e</b>", subtitle_style),
+        ])
+        res_tbl = Table(
+            res_rows,
+            colWidths=[
+                usable_width * 0.34,
+                usable_width * 0.25,
+                usable_width * 0.16,
+                usable_width * 0.25,
+            ],
+        )
+        res_tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), PT_BLUE_LIGHT),
+            ("BACKGROUND", (0, -1), (-1, -1), PT_BG),
+            ("GRID", (0, 0), (-1, -1), 0.5, PT_BORDER),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ("LEFTPADDING", (0, 0), (-1, -1), 6),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ]))
+        story.append(KeepTogether([
+            P("Resumen de Distribución por Tipo de Residuo (kg)", ref_title_style),
+            res_tbl,
+            Spacer(1, 8),
+        ]))
 
     if not rendered_any_chart:
         story.append(P("<i>Gráficas analíticas: consulte la plataforma interactiva para visualización dinámica.</i>", subtitle_style))

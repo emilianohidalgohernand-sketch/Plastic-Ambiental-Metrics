@@ -502,8 +502,39 @@ def _norm_cmp(val: Optional[str]) -> str:
     return s.lower()
 
 
-def _ent_co2(r: Dict[str, Any]) -> float:
+def _ent_co2_kg(r: Dict[str, Any]) -> float:
     return float(r.get("co2_sin_emitir_ec") if r.get("co2_sin_emitir_ec") is not None else (r.get("co2_ec") or 0))
+
+
+def _ent_co2(r: Dict[str, Any]) -> float:
+    """Convierte co2_sin_emitir_ec (en kg desde Datos entradas PT) a toneladas (tCO2e)."""
+    return _ent_co2_kg(r) / 1000.0
+
+
+def _parse_sitios_filter(
+    sitio: Optional[str] = None,
+    sitios: Optional[List[str]] = None,
+) -> List[str]:
+    """Normaliza selección simple o múltiple de sitios/clientes (lista o cadena separada por comas)."""
+    raw_items: List[str] = []
+    if sitios:
+        for item in sitios:
+            if item:
+                raw_items.extend(str(item).split(","))
+    if sitio:
+        raw_items.extend(str(sitio).split(","))
+
+    result: List[str] = []
+    seen = set()
+    for item in raw_items:
+        clean = item.strip()
+        cmp_val = _norm_cmp(clean)
+        if not cmp_val or cmp_val == "todos":
+            continue
+        if cmp_val not in seen:
+            seen.add(cmp_val)
+            result.append(clean)
+    return result
 
 
 def _ent_arboles(r: Dict[str, Any]) -> float:
@@ -540,14 +571,16 @@ def filtrar_registros(
     sitio: Optional[str] = None,
     mes: Optional[str] = None,
     residuo: Optional[str] = None,
+    sitios: Optional[List[str]] = None,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    f_sitio = _norm_cmp(sitio)
+    sitios_list = _parse_sitios_filter(sitio=sitio, sitios=sitios)
+    sitios_norm_set = {_norm_cmp(s) for s in sitios_list}
     f_mes = _norm_cmp(mes)
     f_residuo = _norm_cmp(residuo)
 
     ent_f = []
     for r in entradas:
-        if f_sitio and f_sitio != "todos" and _norm_cmp(r.get("sitio")) != f_sitio:
+        if sitios_norm_set and _norm_cmp(r.get("sitio")) not in sitios_norm_set:
             continue
         if f_mes and f_mes != "todos" and _norm_cmp(r.get("mes")) != f_mes:
             continue
@@ -557,7 +590,7 @@ def filtrar_registros(
 
     sal_f = []
     for r in salidas:
-        if f_sitio and f_sitio != "todos" and _norm_cmp(_sal_cliente(r)) != f_sitio:
+        if sitios_norm_set and _norm_cmp(_sal_cliente(r)) not in sitios_norm_set:
             continue
         if f_mes and f_mes != "todos" and _norm_cmp(r.get("mes")) != f_mes:
             continue
@@ -571,6 +604,7 @@ def build_dashboard_payload(
     mes: Optional[str] = None,
     residuo: Optional[str] = None,
     demo: bool = False,
+    sitios: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     all_ent = storage.get_records("entradas_ambientales", demo=demo)
     all_sal = storage.get_records("salidas_ambientales", demo=demo)
@@ -597,7 +631,10 @@ def build_dashboard_payload(
         m for m in meses_set if m not in MESES_ORDEN
     )
 
-    ent_f, sal_f = filtrar_registros(all_ent, all_sal, sitio=sitio, mes=mes, residuo=residuo)
+    sitios_seleccionados = _parse_sitios_filter(sitio=sitio, sitios=sitios)
+    ent_f, sal_f = filtrar_registros(
+        all_ent, all_sal, sitio=sitio, sitios=sitios, mes=mes, residuo=residuo
+    )
 
     # Bloque A: KPIs de Entradas (sin recalcular; suma directa de columnas del Excel)
     ent_sitio_agg: Dict[str, Dict[str, float]] = {}
@@ -703,7 +740,7 @@ def build_dashboard_payload(
         "cantidad": [round(mes_agg[m]["kg_entradas"], 2) for m in MESES_ORDEN],
     }
 
-    # Gráfica 3: Distribución por Tipo de Residuo
+    # Gráfica 3: Distribución por Tipo de Residuo (en kilogramos)
     res_agg: Dict[str, Dict[str, float]] = {}
     for r in ent_f:
         res_name = str(r.get("residuo") or "Otro").strip()
@@ -712,11 +749,24 @@ def build_dashboard_payload(
         slot["co2_ec"] += _ent_co2(r)
 
     top_res = sorted(res_agg.items(), key=lambda kv: kv[1]["cantidad"], reverse=True)
+    total_res_kg = sum(v["cantidad"] for _, v in top_res)
     grafica_residuos = {
         "labels": [k for k, _ in top_res],
         "cantidades": [round(v["cantidad"], 2) for _, v in top_res],
+        "porcentajes": [
+            round((v["cantidad"] / total_res_kg) * 100.0, 1) if total_res_kg > 0 else 0.0
+            for _, v in top_res
+        ],
         "co2_ec": [round(v["co2_ec"], 3) for _, v in top_res],
+        "total_kg": round(total_res_kg, 2),
+        "unidad": "kg",
     }
+
+    # Visibilidad condicional de gráficas comparativas
+    tiene_entradas = len(ent_f) > 0
+    tiene_salidas = len(sal_f) > 0
+    mostrar_evolucion_mensual = tiene_entradas and tiene_salidas
+    mostrar_desempeno_sitios = (len(sitios_seleccionados) != 1) and (len(sitio_agg) >= 2)
 
     return {
         "demo": demo,
@@ -728,6 +778,14 @@ def build_dashboard_payload(
             "sitios": sorted(sitios_set),
             "meses": meses_ordenados,
             "residuos": sorted(residuos_set),
+        },
+        "visibilidad_graficas": {
+            "mostrar_desempeno_sitios": mostrar_desempeno_sitios,
+            "mostrar_evolucion_mensual": mostrar_evolucion_mensual,
+            "sitios_activos_count": len(sitio_agg),
+            "sitios_seleccionados": sitios_seleccionados,
+            "tiene_entradas": tiene_entradas,
+            "tiene_salidas": tiene_salidas,
         },
         "graficas": {
             "desempeno_sitios": grafica_sitios,
@@ -940,10 +998,13 @@ def generar_grafico_ia(
     mes: Optional[str],
     residuo: Optional[str],
     demo: bool,
+    sitios: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     all_ent = storage.get_records("entradas_ambientales", demo=demo)
     all_sal = storage.get_records("salidas_ambientales", demo=demo)
-    ent_f, sal_f = filtrar_registros(all_ent, all_sal, sitio=sitio, mes=mes, residuo=residuo)
+    ent_f, sal_f = filtrar_registros(
+        all_ent, all_sal, sitio=sitio, sitios=sitios, mes=mes, residuo=residuo
+    )
 
     if not ent_f and not sal_f:
         return {
@@ -1304,11 +1365,12 @@ async def upload_salidas(
 @app.get("/api/metricas")
 async def get_dashboard(
     sitio: Optional[str] = Query(None),
+    sitios: Optional[List[str]] = Query(None),
     mes: Optional[str] = Query(None),
     residuo: Optional[str] = Query(None),
     demo: bool = Query(False),
 ):
-    return build_dashboard_payload(sitio=sitio, mes=mes, residuo=residuo, demo=demo)
+    return build_dashboard_payload(sitio=sitio, sitios=sitios, mes=mes, residuo=residuo, demo=demo)
 
 
 @app.post("/api/demo/simular")
@@ -1423,6 +1485,7 @@ async def get_schema_sql():
 class AIChartRequest(BaseModel):
     prompt: str
     sitio: Optional[str] = None
+    sitios: Optional[List[str]] = None
     mes: Optional[str] = None
     residuo: Optional[str] = None
     demo: bool = False
@@ -1435,6 +1498,7 @@ async def ai_chart_endpoint(req: AIChartRequest):
     result = generar_grafico_ia(
         prompt=req.prompt.strip(),
         sitio=req.sitio,
+        sitios=req.sitios,
         mes=req.mes,
         residuo=req.residuo,
         demo=req.demo,
@@ -1447,6 +1511,7 @@ async def ai_chart_endpoint(req: AIChartRequest):
 # ==========================================
 class PdfReportRequest(BaseModel):
     sitio: Optional[str] = None
+    sitios: Optional[List[str]] = None
     mes: Optional[str] = None
     residuo: Optional[str] = None
     demo: bool = False
@@ -1455,14 +1520,17 @@ class PdfReportRequest(BaseModel):
 
 @app.post("/api/reporte/pdf")
 async def reporte_pdf_endpoint(req: PdfReportRequest):
+    sitios_sel = _parse_sitios_filter(sitio=req.sitio, sitios=req.sitios)
     dashboard_data = build_dashboard_payload(
         sitio=req.sitio,
+        sitios=req.sitios,
         mes=req.mes,
         residuo=req.residuo,
         demo=req.demo,
     )
+    sitio_label = ", ".join(sitios_sel) if sitios_sel else "Todos los Sitios / Clientes"
     filtros = {
-        "sitio": req.sitio or "Todos los Sitios / Clientes",
+        "sitio": sitio_label,
         "mes": req.mes or "Todos los Meses",
         "residuo": req.residuo or "Todos los Residuos",
     }

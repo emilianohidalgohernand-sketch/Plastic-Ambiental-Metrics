@@ -578,6 +578,87 @@ class TestPlasticTradeV2(unittest.TestCase):
         self.assertIn("0.65s", home_html)
         self.assertIn("cubic-bezier(0.16, 1, 0.3, 1)", home_html)
 
+    def test_12_conversion_tco2e_residuos_kg_multisitio_y_condicionales(self):
+        """Valida conversión kg->tCO2e en Entradas, residuos en kg, multiselección de sitios y gráficas condicionales."""
+        # 1. Subir solo Entradas con co2_sin_emitir_ec en kg (35000 kg -> 35.0 tCO2e, 5000 kg -> 5.0 tCO2e)
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Hoja1"
+        headers = [""] * 23
+        headers[0], headers[1], headers[2], headers[3], headers[4], headers[11] = (
+            "Sitio", "Año", "Residuo", "Mes", "Cantidad", "co2 sin emitir por EC"
+        )
+        ws.append(headers)
+        r1 = [None] * 23
+        r1[0], r1[1], r1[2], r1[3], r1[4], r1[11] = "Quaker Nau", 2026, "Playo", "Enero", 10000.0, 35000.0
+        r2 = [None] * 23
+        r2[0], r2[1], r2[2], r2[3], r2[4], r2[11] = "Alpura", 2026, "Cono", "Febrero", 4000.0, 5000.0
+        ws.append(r1)
+        ws.append(r2)
+        buf = io.BytesIO()
+        wb.save(buf)
+
+        res_up = self.client.post(
+            "/api/upload/entradas",
+            files={"file": ("entradas_kg.xlsx", buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            data={"demo": "true"},
+        )
+        self.assertEqual(res_up.status_code, 200)
+
+        # Con solo Entradas (sin Salidas): co2_ec en toneladas (40.0 tCO2e) y Evolución Mensual OCULTA
+        dash_only_ent = self.client.get("/api/dashboard?demo=true").json()
+        self.assertAlmostEqual(dash_only_ent["entradas"]["co2_ec"], 40.0, places=4)
+        self.assertAlmostEqual(dash_only_ent["entradas"]["top3_sitios_co2"][0]["co2_ec"], 35.0, places=4)
+        self.assertAlmostEqual(dash_only_ent["graficas"]["tendencia_mensual_entradas"]["co2_ec"][0], 35.0, places=4)
+        self.assertEqual(dash_only_ent["graficas"]["distribucion_residuos"]["unidad"], "kg")
+        self.assertEqual(dash_only_ent["graficas"]["distribucion_residuos"]["total_kg"], 14000.0)
+        self.assertFalse(dash_only_ent["visibilidad_graficas"]["mostrar_evolucion_mensual"])
+        self.assertTrue(dash_only_ent["visibilidad_graficas"]["mostrar_desempeno_sitios"])
+
+        # 2. Al cargar también Salidas -> Evolución Mensual VISIBLE
+        self.assertEqual(self.client.post("/api/demo/simular").status_code, 200)
+        dash_both = self.client.get("/api/dashboard?demo=true").json()
+        self.assertTrue(dash_both["visibilidad_graficas"]["mostrar_evolucion_mensual"])
+        self.assertTrue(dash_both["visibilidad_graficas"]["mostrar_desempeno_sitios"])
+        # Verificar que Quaker Nau demo (64750 + 5031.6 + 10564.8 + 74550 + 6109.8 + 77350 kg = 238356.2 kg -> 238.3562 tCO2e)
+        self.assertAlmostEqual(dash_both["entradas"]["top3_sitios_co2"][0]["co2_ec"], 238.3562, places=3)
+
+        # 3. Filtro de 1 solo sitio -> Desempeño por Sitio OCULTO
+        dash_one_site = self.client.get("/api/dashboard?demo=true&sitios=Quaker%20Nau").json()
+        self.assertFalse(dash_one_site["visibilidad_graficas"]["mostrar_desempeno_sitios"])
+
+        # 4. Multiselección de 2 sitios -> ambos sitios presentes y Desempeño por Sitio VISIBLE
+        dash_two_sites = self.client.get("/api/dashboard?demo=true&sitios=Quaker%20Nau&sitios=Alpura%20La%20Venta").json()
+        self.assertTrue(dash_two_sites["visibilidad_graficas"]["mostrar_desempeno_sitios"])
+        self.assertEqual(set(dash_two_sites["graficas"]["desempeno_sitios"]["labels"]), {"Quaker Nau", "Alpura La Venta"})
+
+        # 5. Validar PDF con multiselección y ocultamiento condicional
+        png_1x1 = (
+            "data:image/png;base64,"
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC"
+        )
+        res_pdf_1 = self.client.post(
+            "/api/reporte/pdf",
+            json={"sitios": ["Quaker Nau"], "demo": True, "charts": {"chart_sitios": png_1x1, "chart_residuos": png_1x1}},
+        )
+        self.assertEqual(res_pdf_1.status_code, 200)
+        self.assertTrue(res_pdf_1.content.startswith(b"%PDF-"))
+
+        res_pdf_2 = self.client.post(
+            "/api/reporte/pdf",
+            json={"sitios": ["Quaker Nau", "Alpura La Venta"], "demo": True, "charts": {"chart_sitios": png_1x1, "chart_mensual": png_1x1, "chart_residuos": png_1x1}},
+        )
+        self.assertEqual(res_pdf_2.status_code, 200)
+        self.assertGreater(len(res_pdf_2.content), len(res_pdf_1.content))
+
+        # 6. Verificar controles multiselect y contenedores condicionales en Home.html
+        with open("Home.html", "r", encoding="utf-8") as f:
+            html = f.read()
+        self.assertIn('id="sitio-multiselect"', html)
+        self.assertIn('id="card-chart-sitios"', html)
+        self.assertIn('id="card-chart-mensual"', html)
+        self.assertIn('id="card-chart-residuos"', html)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
