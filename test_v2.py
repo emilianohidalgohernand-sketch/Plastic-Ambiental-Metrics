@@ -346,15 +346,17 @@ class TestPlasticTradeV2(unittest.TestCase):
         self.assertEqual(res.headers.get("content-type"), "application/pdf")
         self.assertTrue(res.content.startswith(b"%PDF-"))
         self.assertGreater(len(res.content), 2000)
-        # Verificar texto de referencia científica presente en módulo PDF y ausencia total de '\u2082'
+        # Verificar texto de referencia científica presente en módulo PDF y ausencia global de '\u2082'
+        from pdf_report import clean_pdf_text
+        self.assertEqual(clean_pdf_text("tCO\u2082e / unidades " + "EC"), "tCO2e")
+        self.assertEqual(clean_pdf_text("CO\u2082e Sin Emitir"), "CO2e Sin Emitir")
         self.assertIn("RSC Sustainability, 2025, 3, 3166", REFERENCIA_CIENTIFICA_TEXTO)
         self.assertIn("10.1039/d5su00284b", REFERENCIA_CIENTIFICA_TEXTO)
-        with open("pdf_report.py", "r", encoding="utf-8") as f:
-            pdf_src = f.read()
-        self.assertNotIn("CO\u2082", pdf_src)
-        self.assertNotIn("tCO\u2082", pdf_src)
-        self.assertNotIn("unidades EC", pdf_src)
-        self.assertIn('"tCO2e"', pdf_src)
+        for fname in ("pdf_report.py", "Home.html", "app.py", "login.html"):
+            with open(fname, "r", encoding="utf-8") as f:
+                src = f.read()
+            self.assertNotIn("\u2082", src, f"Se encontró U+2082 en {fname}")
+            self.assertNotIn("unidades " + "EC", src, f"Se encontró texto extra de unidad en {fname}")
 
     def test_08_top3_sitios_y_grafica_linea_entradas_y_pdf(self):
         """Valida Top 3 Sitios ahorro CO2, tendencia mensual cronológica Ene-Dic en Bloque A e inclusión en PDF."""

@@ -784,7 +784,7 @@ def _generar_grafico_ia_fallback(
     # 4. Detectar métrica objetivo
     metric_fn = _ent_co2
     metric_is_co2 = True
-    metric_label = "CO₂e Sin Emitir por EC"
+    metric_label = "CO2e Sin Emitir por EC"
     if any(w in p_norm for w in ("arbol", "arboles")):
         metric_fn = _ent_arboles
         metric_is_co2 = False
@@ -816,16 +816,16 @@ def _generar_grafico_ia_fallback(
             tot_ahorro = round(sum(ahorro_vals), 3)
             return {
                 "type": "line" if chart_type == "line" else "bar",
-                "title": f"Salidas: Comparativa CO₂ Mensual ({scope_label})",
-                "subtitle": "CO₂ Con Economía Circular vs. Sin Economía Circular vs. Ahorro Neto (tCO₂e)",
-                "y_label": "Toneladas CO₂e",
+                "title": f"Salidas: Comparativa CO2 Mensual ({scope_label})",
+                "subtitle": "CO2 Con Economía Circular vs. Sin Economía Circular vs. Ahorro Neto (tCO2e)",
+                "y_label": "Toneladas CO2e",
                 "labels": labels,
                 "datasets": [
-                    {"label": "CO₂ Sin Economía Circular (t)", "data": sec_vals, "backgroundColor": "#94A3B8", "borderColor": "#64748B"},
-                    {"label": "CO₂ Con Economía Circular (t)", "data": ec_vals, "backgroundColor": "#0088D6", "borderColor": "#0070B8"},
-                    {"label": "CO₂ Sin Emitir / Ahorro (t)", "data": ahorro_vals, "backgroundColor": "#78BE20", "borderColor": "#65A30D"},
+                    {"label": "CO2 Sin Economía Circular (t)", "data": sec_vals, "backgroundColor": "#94A3B8", "borderColor": "#64748B"},
+                    {"label": "CO2 Con Economía Circular (t)", "data": ec_vals, "backgroundColor": "#0088D6", "borderColor": "#0070B8"},
+                    {"label": "CO2 Sin Emitir / Ahorro (t)", "data": ahorro_vals, "backgroundColor": "#78BE20", "borderColor": "#65A30D"},
                 ],
-                "insight": f"En el alcance '{scope_label}', las salidas analizadas acumulan un ahorro neto total de {tot_ahorro:,.3f} tCO₂e gracias a la Economía Circular.",
+                "insight": f"En el alcance '{scope_label}', las salidas analizadas acumulan un ahorro neto total de {tot_ahorro:,.3f} tCO2e gracias a la Economía Circular.",
                 "engine": "analitico_local",
             }
         # Por cliente de salidas
@@ -836,20 +836,20 @@ def _generar_grafico_ia_fallback(
         top = sorted(cli_agg.items(), key=lambda x: x[1], reverse=True)[:10]
         labels = [k for k, _ in top]
         vals = [round(v, 3) for _, v in top]
-        lider = f"{labels[0]} ({vals[0]:,.3f} tCO₂e)" if labels else "sin registros"
+        lider = f"{labels[0]} ({vals[0]:,.3f} tCO2e)" if labels else "sin registros"
         return {
             "type": chart_type,
-            "title": f"CO₂ Sin Emitir en Salidas por Cliente ({scope_label})",
-            "subtitle": "Toneladas de CO₂e evitadas en entregas con Economía Circular",
-            "y_label": "Toneladas CO₂e",
+            "title": f"CO2 Sin Emitir en Salidas por Cliente ({scope_label})",
+            "subtitle": "Toneladas de CO2e evitadas en entregas con Economía Circular",
+            "y_label": "Toneladas CO2e",
             "labels": labels,
             "datasets": [{
-                "label": "tCO₂e Sin Emitir",
+                "label": "tCO2e Sin Emitir",
                 "data": vals,
                 "backgroundColor": PT_PALETTE[:len(labels)] if chart_type in ("pie", "doughnut") else "#78BE20",
                 "borderColor": "#65A30D",
             }],
-            "insight": f"El cliente con mayor mitigación de CO₂ en salidas es {lider}. Total filtrado: {sum(vals):,.3f} tCO₂e.",
+            "insight": f"El cliente con mayor mitigación de CO2 en salidas es {lider}. Total filtrado: {sum(vals):,.3f} tCO2e.",
             "engine": "analitico_local",
         }
 
@@ -894,7 +894,7 @@ def _generar_grafico_ia_fallback(
             {"label": f"Entradas: {metric_label}", "data": ent_vals, "backgroundColor": "#0088D6", "borderColor": "#0088D6"},
         ]
         if metric_is_co2 and any(v > 0 for v in sal_vals):
-            datasets.append({"label": "Salidas: tCO₂e Sin Emitir", "data": sal_vals, "backgroundColor": "#78BE20", "borderColor": "#78BE20"})
+            datasets.append({"label": "Salidas: tCO2e Sin Emitir", "data": sal_vals, "backgroundColor": "#78BE20", "borderColor": "#78BE20"})
         max_idx = max(range(len(ent_vals)), key=lambda i: ent_vals[i]) if ent_vals else 0
         pico = f"{labels[max_idx]} ({ent_vals[max_idx]:,.2f})" if ent_vals else "N/D"
         return {

@@ -11,6 +11,7 @@ Utiliza ReportLab para generar un PDF corporativo de alta calidad con:
 """
 
 import io
+import re
 import base64
 import datetime
 from pathlib import Path
@@ -56,9 +57,25 @@ def _fmt_num(val: Any, decimals: int = 2) -> str:
     return f"{num:,.{decimals}f}"
 
 
+_SUBSCRIPT_MAP = str.maketrans("\u2080\u2081\u2082\u2083\u2084\u2085\u2086\u2087\u2088\u2089", "0123456789")
+_UNIDADES_EC_RE = re.compile(r"\s*/\s*unidades\s+e" + r"c", re.IGNORECASE)
+
+
+def clean_pdf_text(val: Any) -> str:
+    """
+    Sanitizador final para todo texto dibujado en ReportLab:
+      - Reemplaza subíndices Unicode (incluyendo U+2082) por dígitos ASCII estándar ('2').
+      - Elimina cualquier sufijo heredado de unidad secundaria extra.
+      - Sustituye viñetas fuera de WinAnsi por viñeta estándar.
+    """
+    text = str(val or "")
+    text = text.translate(_SUBSCRIPT_MAP).replace("\u2082", "2").replace("\u25cf", "•")
+    text = _UNIDADES_EC_RE.sub("", text)
+    return text.strip()
+
+
 def _pdf_safe(val: Any) -> str:
-    """Reemplaza subíndice Unicode (U+2082) por '2' estándar compatible con fuentes PDF."""
-    return str(val or "").replace("\u2082", "2")
+    return clean_pdf_text(val)
 
 
 def _decode_base64_image(data_url: str, max_width: float, max_height: float) -> Optional[RLImage]:
@@ -186,12 +203,15 @@ def generar_pdf_ejecutivo(
     story: List[Any] = []
     usable_width = letter[0] - 1.1 * inch
 
+    def P(text: Any, style: ParagraphStyle) -> Paragraph:
+        return Paragraph(clean_pdf_text(text), style)
+
     # 1. ENCABEZADO CORPORATIVO
     now_str = datetime.datetime.now().strftime("%d/%m/%Y %H:%M")
     demo_tag = "  |  [MODO DEMO]" if modo_demo else ""
     header_text = [
-        Paragraph("PLASTIC TRADE • Reporte Ejecutivo de Impacto Ambiental", title_style),
-        Paragraph(f"Smart Packaging | Plataforma de Métricas de Economía Circular • Generado: {now_str}{demo_tag}", subtitle_style),
+        P("PLASTIC TRADE • Reporte Ejecutivo de Impacto Ambiental", title_style),
+        P(f"Smart Packaging | Plataforma de Métricas de Economía Circular • Generado: {now_str}{demo_tag}", subtitle_style),
     ]
 
     if logo_path and logo_path.exists():
@@ -219,15 +239,15 @@ def generar_pdf_ejecutivo(
     story.append(HRFlowable(width="100%", thickness=1.5, color=PT_BLUE, spaceAfter=8))
 
     # 2. FILTROS APLICADOS
-    f_sitio = _pdf_safe(filtros.get("sitio") or "Todos los Sitios / Clientes")
-    f_mes = _pdf_safe(filtros.get("mes") or "Todos los Meses")
-    f_residuo = _pdf_safe(filtros.get("residuo") or "Todos los Residuos")
+    f_sitio = clean_pdf_text(filtros.get("sitio") or "Todos los Sitios / Clientes")
+    f_mes = clean_pdf_text(filtros.get("mes") or "Todos los Meses")
+    f_residuo = clean_pdf_text(filtros.get("residuo") or "Todos los Residuos")
 
     filtros_tbl = Table(
         [[
-            Paragraph(f"<b>Sitio / Cliente:</b> {f_sitio}", subtitle_style),
-            Paragraph(f"<b>Mes:</b> {f_mes}", subtitle_style),
-            Paragraph(f"<b>Residuo:</b> {f_residuo}", subtitle_style),
+            P(f"<b>Sitio / Cliente:</b> {f_sitio}", subtitle_style),
+            P(f"<b>Mes:</b> {f_mes}", subtitle_style),
+            P(f"<b>Residuo:</b> {f_residuo}", subtitle_style),
         ]],
         colWidths=[usable_width * 0.42, usable_width * 0.28, usable_width * 0.30],
     )
@@ -244,14 +264,14 @@ def generar_pdf_ejecutivo(
 
     # 3. BLOQUE A: KPIs DE ENTRADAS
     ent = dashboard_data.get("entradas", {})
-    story.append(Paragraph("BLOQUE A • DASHBOARD DE ENTRADAS (Valorización de Residuos)", section_blue))
+    story.append(P("BLOQUE A • DASHBOARD DE ENTRADAS (Valorización de Residuos)", section_blue))
 
     def _kpi_cell(label: str, value: str, unit: str, accent_color=PT_BLUE):
         return [
-            Paragraph(f"<font color='{accent_color.hexval()}'>•</font> {_pdf_safe(label)}", kpi_label_style),
+            P(f"<font color='{accent_color.hexval()}'>•</font> {clean_pdf_text(label)}", kpi_label_style),
             Spacer(1, 2),
-            Paragraph(_pdf_safe(value), kpi_val_style),
-            Paragraph(_pdf_safe(unit), kpi_unit_style),
+            P(value, kpi_val_style),
+            P(unit, kpi_unit_style),
         ]
 
     ent_grid = [
@@ -283,20 +303,20 @@ def generar_pdf_ejecutivo(
     top3_sitios = ent.get("top3_sitios_co2") or []
     if top3_sitios:
         top3_rows = [[
-            Paragraph("<b>Pos.</b>", kpi_label_style),
-            Paragraph("<b>Sitio (Top 3 Ahorro CO2e — Entradas)</b>", kpi_label_style),
-            Paragraph("<b>CO2e Sin Emitir (EC)</b>", kpi_label_style),
-            Paragraph("<b>Cantidad (kg)</b>", kpi_label_style),
-            Paragraph("<b>% vs #1</b>", kpi_label_style),
+            P("<b>Pos.</b>", kpi_label_style),
+            P("<b>Sitio (Top 3 Ahorro CO2e — Entradas)</b>", kpi_label_style),
+            P("<b>CO2e Sin Emitir (EC)</b>", kpi_label_style),
+            P("<b>Cantidad (kg)</b>", kpi_label_style),
+            P("<b>% vs #1</b>", kpi_label_style),
         ]]
         for item in top3_sitios:
             pos = item.get("posicion", "-")
             top3_rows.append([
-                Paragraph(f"<b>#{pos}</b>", subtitle_style),
-                Paragraph(f"<b>{_pdf_safe(item.get('sitio', ''))}</b>", subtitle_style),
-                Paragraph(f"<b>{_fmt_num(item.get('co2_ec', 0), 2)} tCO2e</b>", subtitle_style),
-                Paragraph(f"{_fmt_num(item.get('cantidad', 0), 2)} kg", subtitle_style),
-                Paragraph(f"{_fmt_num(item.get('porcentaje_vs_top1', 0), 1)}%", subtitle_style),
+                P(f"<b>#{pos}</b>", subtitle_style),
+                P(f"<b>{clean_pdf_text(item.get('sitio', ''))}</b>", subtitle_style),
+                P(f"<b>{_fmt_num(item.get('co2_ec', 0), 2)} tCO2e</b>", subtitle_style),
+                P(f"{_fmt_num(item.get('cantidad', 0), 2)} kg", subtitle_style),
+                P(f"{_fmt_num(item.get('porcentaje_vs_top1', 0), 1)}%", subtitle_style),
             ])
         top3_tbl = Table(
             top3_rows,
@@ -320,7 +340,7 @@ def generar_pdf_ejecutivo(
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ]))
         story.append(KeepTogether([
-            Paragraph("Top 3 Sitios con Mayor Ahorro de CO2e (Bloque A • Entradas)", ref_title_style),
+            P("Top 3 Sitios con Mayor Ahorro de CO2e (Bloque A • Entradas)", ref_title_style),
             top3_tbl,
             Spacer(1, 8),
         ]))
@@ -336,14 +356,14 @@ def generar_pdf_ejecutivo(
     if img_ent_linea:
         rendered_any_chart = True
         story.append(KeepTogether([
-            Paragraph("Tendencia Mensual de CO2e Sin Emitir — Entradas (Ene – Dic)", ref_title_style),
+            P("Tendencia Mensual de CO2e Sin Emitir — Entradas (Ene – Dic)", ref_title_style),
             img_ent_linea,
             Spacer(1, 8),
         ]))
 
     # 4. BLOQUE B: KPIs DE SALIDAS
     sal = dashboard_data.get("salidas", {})
-    story.append(Paragraph("BLOQUE B • DASHBOARD DE SALIDAS (Programa de Entregas — Economía Circular)", section_green))
+    story.append(P("BLOQUE B • DASHBOARD DE SALIDAS (Programa de Entregas — Economía Circular)", section_green))
 
     sal_grid = [
         [
@@ -371,7 +391,7 @@ def generar_pdf_ejecutivo(
         f"{sal.get('registros', 0)} entregas válidas registradas."
     )
     story.append(Spacer(1, 4))
-    story.append(Paragraph(sal_vol_text, subtitle_style))
+    story.append(P(sal_vol_text, subtitle_style))
     story.append(Spacer(1, 8))
 
     # 5. GRÁFICAS RENDERIZADAS
@@ -389,14 +409,14 @@ def generar_pdf_ejecutivo(
         if rl_img:
             rendered_any_chart = True
             block = [
-                Paragraph(titulo, ref_title_style),
+                P(titulo, ref_title_style),
                 rl_img,
                 Spacer(1, 8),
             ]
             story.append(KeepTogether(block))
 
     if not rendered_any_chart:
-        story.append(Paragraph("<i>Gráficas analíticas: consulte la plataforma interactiva para visualización dinámica.</i>", subtitle_style))
+        story.append(P("<i>Gráficas analíticas: consulte la plataforma interactiva para visualización dinámica.</i>", subtitle_style))
         story.append(Spacer(1, 8))
 
     # 6. SECCIÓN DE METODOLOGÍA Y REFERENCIA CIENTÍFICA
@@ -404,9 +424,9 @@ def generar_pdf_ejecutivo(
     story.append(HRFlowable(width="100%", thickness=0.8, color=PT_BORDER, spaceAfter=6))
     ref_box = Table(
         [[
-            Paragraph("METODOLOGÍA Y REFERENCIA CIENTÍFICA", ref_title_style),
+            P("METODOLOGÍA Y REFERENCIA CIENTÍFICA", ref_title_style),
         ], [
-            Paragraph(REFERENCIA_CIENTIFICA_TEXTO, ref_body_style),
+            P(REFERENCIA_CIENTIFICA_TEXTO, ref_body_style),
         ]],
         colWidths=[usable_width],
     )
