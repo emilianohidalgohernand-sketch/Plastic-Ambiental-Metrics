@@ -115,7 +115,7 @@ def generar_pdf_ejecutivo(
         rightMargin=0.55 * inch,
         topMargin=0.5 * inch,
         bottomMargin=0.55 * inch,
-        title="Reporte Ejecutivo de Impacto Ambiental - Plastic Trade",
+        title="PLASTIC TRADE | REPORTE DE SOSTENIBILIDAD",
         author="Plastic Trade Smart Packaging",
     )
 
@@ -210,7 +210,7 @@ def generar_pdf_ejecutivo(
     now_str = datetime.datetime.now().strftime("%d/%m/%Y %H:%M")
     demo_tag = "  |  [MODO DEMO]" if modo_demo else ""
     header_text = [
-        P("PLASTIC TRADE • Reporte Ejecutivo de Impacto Ambiental", title_style),
+        P("PLASTIC TRADE | REPORTE DE SOSTENIBILIDAD", title_style),
         P(f"Smart Packaging | Plataforma de Métricas de Economía Circular • Generado: {now_str}{demo_tag}", subtitle_style),
     ]
 
@@ -264,7 +264,7 @@ def generar_pdf_ejecutivo(
 
     # 3. BLOQUE A: KPIs DE ENTRADAS
     ent = dashboard_data.get("entradas", {})
-    story.append(P("BLOQUE A • DASHBOARD DE ENTRADAS (Valorización de Residuos)", section_blue))
+    story.append(P("BLOQUE A. INDICADORES DE SOSTENIBILIDAD", section_blue))
 
     def _kpi_cell(label: str, value: str, unit: str, accent_color=PT_BLUE):
         return [
