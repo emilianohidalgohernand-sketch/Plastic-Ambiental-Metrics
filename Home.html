@@ -345,6 +345,24 @@
             </div>
           </div>
 
+          <!-- ACCIÓN DE CORRECCIÓN MASIVA JUNTO A MÓDULOS DE CARGA -->
+          <div class="bg-gradient-to-r from-amber-50/90 via-white to-sky-50/70 border border-amber-200/80 rounded-2xl px-5 py-3.5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                <i data-lucide="file-diff" class="w-5 h-5"></i>
+              </div>
+              <div>
+                <h3 class="text-sm font-extrabold text-pt-dark">Corrección Masiva de Registros</h3>
+                <p class="text-xs text-pt-muted">Compara un Excel corregido contra la base de datos, revisa cada cambio antes de guardar y confirma los registros a actualizar.</p>
+              </div>
+            </div>
+            <button id="btn-open-correccion-masiva" type="button" onclick="openCorreccionMasivaModal()"
+              class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs sm:text-sm font-extrabold shadow-sm transition shrink-0 cursor-pointer">
+              <i data-lucide="file-diff" class="w-4 h-4"></i>
+              <span>Corrección Masiva</span>
+            </button>
+          </div>
+
           <!-- 2. BARRA DE FILTROS GLOBALES + BOTÓN GENERAR REPORTE PDF -->
           <div class="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-sm flex flex-col lg:flex-row lg:items-end justify-between gap-4">
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 flex-1">
@@ -644,6 +662,10 @@
                     class="pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium w-64 focus:outline-none focus:ring-2 focus:ring-pt-blue/30 focus:border-pt-blue">
                 </div>
                 <span id="db-total-badge" class="px-3 py-2 rounded-xl bg-slate-100 text-xs font-bold text-pt-muted">0 registros</span>
+                <button type="button" onclick="openCorreccionMasivaModal(currentDbTab)" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-extrabold transition cursor-pointer">
+                  <i data-lucide="file-diff" class="w-3.5 h-3.5"></i>
+                  <span>Corrección Masiva</span>
+                </button>
                 <button onclick="clearCurrentDbTable()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition cursor-pointer">
                   <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                   <span>Vaciar Tabla</span>
@@ -1075,6 +1097,212 @@
         <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 text-[11px] font-semibold text-slate-100 max-w-xs truncate">
           <i data-lucide="filter" class="w-3.5 h-3.5 text-pt-green shrink-0"></i>
           <span id="pres-filter-indicator" class="truncate">Todos los Sitios • 2026</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- MODAL CORRECCIÓN MASIVA (FLUJO GUIADO EN 3 PASOS)                         -->
+  <!-- ========================================================================= -->
+  <div id="modal-correccion-masiva" class="hidden fixed inset-0 z-[80] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6">
+    <div class="w-full max-w-5xl max-h-[92vh] bg-white rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
+      <!-- ENCABEZADO MODAL -->
+      <div class="px-6 py-4 border-b border-slate-200 bg-gradient-to-r from-slate-50 via-white to-amber-50/40 flex items-center justify-between gap-4 shrink-0">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-10 h-10 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+            <i data-lucide="file-diff" class="w-5 h-5"></i>
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <h2 class="text-base sm:text-lg font-extrabold text-pt-dark">Corrección Masiva</h2>
+              <span id="cm-target-badge" class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-pt-blueLight text-pt-blue">Supabase</span>
+            </div>
+            <p class="text-xs text-pt-muted truncate">Compara un Excel corregido contra la base de datos y confirma antes de aplicar cambios.</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeCorreccionMasivaModal()" class="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer" title="Cerrar">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- INDICADOR DE 3 PASOS -->
+      <div class="px-6 py-3 bg-slate-50/80 border-b border-slate-200/80 flex flex-wrap items-center gap-3 sm:gap-6 text-xs shrink-0">
+        <div id="cm-step-ind-1" class="flex items-center gap-2 font-extrabold text-pt-blue">
+          <span class="w-6 h-6 rounded-full bg-pt-blue text-white flex items-center justify-center text-[11px] font-extrabold">1</span>
+          <span>Tipo de registro</span>
+        </div>
+        <i data-lucide="chevron-right" class="w-4 h-4 text-slate-300 hidden sm:block"></i>
+        <div id="cm-step-ind-2" class="flex items-center gap-2 font-semibold text-slate-400">
+          <span class="w-6 h-6 rounded-full bg-slate-200 text-slate-600 flex items-center justify-center text-[11px] font-extrabold">2</span>
+          <span>Subir archivo .xlsx</span>
+        </div>
+        <i data-lucide="chevron-right" class="w-4 h-4 text-slate-300 hidden sm:block"></i>
+        <div id="cm-step-ind-3" class="flex items-center gap-2 font-semibold text-slate-400">
+          <span class="w-6 h-6 rounded-full bg-slate-200 text-slate-600 flex items-center justify-center text-[11px] font-extrabold">3</span>
+          <span>Vista previa y confirmación</span>
+        </div>
+      </div>
+
+      <!-- CUERPO SCROLLEABLE -->
+      <div class="flex-1 overflow-y-auto p-6 space-y-6">
+
+        <!-- PASO 1 Y PASO 2 -->
+        <div id="cm-setup-panel" class="space-y-6">
+          <!-- PASO 1: TIPO DE REGISTRO (OBLIGATORIO) -->
+          <div class="space-y-2.5">
+            <div class="flex items-center justify-between">
+              <label class="text-xs font-extrabold uppercase tracking-wider text-pt-dark">
+                Paso 1. Selecciona el tipo de registro <span class="text-rose-500">*</span>
+              </label>
+              <span class="text-[11px] text-pt-muted">Selección obligatoria</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <button type="button" id="cm-card-entradas" onclick="selectCmTipo('entradas')"
+                class="p-4 rounded-2xl border-2 border-slate-200 hover:border-pt-blue bg-white text-left transition-all flex items-start gap-3 cursor-pointer">
+                <div class="w-10 h-10 rounded-xl bg-pt-blueLight text-pt-blue flex items-center justify-center shrink-0">
+                  <i data-lucide="arrow-down-circle" class="w-5 h-5"></i>
+                </div>
+                <div class="min-w-0">
+                  <div class="text-sm font-extrabold text-pt-dark">Entradas <span class="text-xs font-semibold text-pt-blue">(entradas_ambientales)</span></div>
+                  <p class="text-[11px] text-pt-muted mt-0.5">Cruza por Sitio, Año, Mes y Residuo. Compara Cantidad (kg), CO2e y métricas ambientales.</p>
+                </div>
+              </button>
+
+              <button type="button" id="cm-card-salidas" onclick="selectCmTipo('salidas')"
+                class="p-4 rounded-2xl border-2 border-slate-200 hover:border-pt-green bg-white text-left transition-all flex items-start gap-3 cursor-pointer">
+                <div class="w-10 h-10 rounded-xl bg-pt-greenLight text-pt-greenHover flex items-center justify-center shrink-0">
+                  <i data-lucide="arrow-up-circle" class="w-5 h-5"></i>
+                </div>
+                <div class="min-w-0">
+                  <div class="text-sm font-extrabold text-pt-dark">Salidas <span class="text-xs font-semibold text-pt-greenHover">(salidas_ambientales)</span></div>
+                  <p class="text-[11px] text-pt-muted mt-0.5">Cruza por Fecha, Cliente, OC y Especificación. Compara Piezas, Peso, kg totales y tCO2e.</p>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <!-- PASO 2: SUBIR ARCHIVO EXCEL -->
+          <div class="space-y-2.5">
+            <label class="block text-xs font-extrabold uppercase tracking-wider text-pt-dark">
+              Paso 2. Sube el archivo Excel corregido (.xlsx)
+            </label>
+            <div id="cm-dropzone"
+              class="border-2 border-dashed border-slate-300 hover:border-pt-blue rounded-2xl p-6 bg-slate-50/70 transition flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div class="flex items-center gap-3.5 min-w-0">
+                <div class="w-12 h-12 rounded-2xl bg-white border border-slate-200 text-pt-blue flex items-center justify-center shrink-0 shadow-xs">
+                  <i data-lucide="file-spreadsheet" class="w-6 h-6"></i>
+                </div>
+                <div class="min-w-0">
+                  <div id="cm-file-name" class="text-sm font-extrabold text-pt-dark truncate">Ningún archivo seleccionado</div>
+                  <p id="cm-file-hint" class="text-xs text-pt-muted mt-0.5">Arrastra tu archivo .xlsx aquí o selecciónalo desde tu equipo. No se modificará la BD aún.</p>
+                </div>
+              </div>
+              <label class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-slate-300 hover:border-pt-blue hover:text-pt-blue text-slate-700 text-xs font-extrabold shadow-xs cursor-pointer transition shrink-0">
+                <i data-lucide="folder-open" class="w-4 h-4"></i>
+                <span>Elegir .xlsx</span>
+                <input type="file" id="cm-file-input" accept=".xlsx,.xlsm" class="hidden" onchange="onCmFileSelected(this.files[0])">
+              </label>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-end gap-3 pt-2">
+              <button type="button" id="btn-cm-analizar" onclick="analizarCorreccionMasiva()" disabled
+                class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-pt-blue hover:bg-pt-blueHover disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-extrabold shadow-sm transition cursor-pointer">
+                <i data-lucide="search-check" class="w-4 h-4"></i>
+                <span id="btn-cm-analizar-text">Analizar Cambios (Sin guardar aún)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- PASO 3: PANTALLA DE VISTA PREVIA DE CAMBIOS -->
+        <div id="cm-preview-panel" class="hidden space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm sm:text-base font-extrabold text-pt-dark">Paso 3. Vista Previa de Cambios Detectados</h3>
+              <p id="cm-preview-subtitle" class="text-xs text-pt-muted">Revisa las diferencias antes de confirmar la actualización.</p>
+            </div>
+            <button type="button" onclick="resetCmToSetup()"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-600 transition cursor-pointer">
+              <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>
+              <span>Cambiar archivo</span>
+            </button>
+          </div>
+
+          <!-- 4 TARJETAS RESUMEN -->
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+              <div class="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">Registros analizados</div>
+              <div id="cm-stat-analizados" class="text-2xl font-extrabold text-pt-dark mt-1">0</div>
+            </div>
+            <div class="p-3.5 rounded-2xl bg-amber-50/90 border border-amber-300">
+              <div class="text-[10px] font-extrabold uppercase tracking-wider text-amber-800">Con cambios detectados</div>
+              <div id="cm-stat-cambios" class="text-2xl font-extrabold text-amber-700 mt-1">0</div>
+            </div>
+            <div class="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200">
+              <div class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">Sin cambios (idénticos)</div>
+              <div id="cm-stat-iguales" class="text-2xl font-extrabold text-emerald-700 mt-1">0</div>
+            </div>
+            <div class="p-3.5 rounded-2xl bg-rose-50/70 border border-rose-200">
+              <div class="text-[10px] font-extrabold uppercase tracking-wider text-rose-700">No encontrados en BD</div>
+              <div id="cm-stat-no-encontrados" class="text-2xl font-extrabold text-rose-700 mt-1">0</div>
+            </div>
+          </div>
+
+          <!-- AVISO OPCIONAL SI HAY NO ENCONTRADOS -->
+          <div id="cm-notfound-note" class="hidden px-4 py-2.5 rounded-xl bg-slate-100 border border-slate-200 text-xs text-slate-600 flex items-center gap-2">
+            <i data-lucide="info" class="w-4 h-4 text-slate-500 shrink-0"></i>
+            <span id="cm-notfound-note-text"></span>
+          </div>
+
+          <!-- TABLA DE REGISTROS CON DIFERENCIAS -->
+          <div id="cm-table-wrapper" class="border border-slate-200 rounded-2xl overflow-hidden">
+            <div class="overflow-x-auto max-h-[38vh]">
+              <table class="w-full text-left border-collapse text-xs">
+                <thead class="bg-slate-50 text-slate-600 uppercase text-[10px] font-extrabold tracking-wider border-b border-slate-200 sticky top-0 z-10">
+                  <tr>
+                    <th class="px-3.5 py-3 w-10 text-center">
+                      <input type="checkbox" id="cm-select-all" checked onchange="toggleCmSelectAll(this.checked)"
+                        class="w-4 h-4 rounded accent-pt-blue cursor-pointer" title="Seleccionar todos">
+                    </th>
+                    <th class="px-3.5 py-3">Sitio / Cliente</th>
+                    <th class="px-3 py-3">Año</th>
+                    <th class="px-3 py-3">Mes</th>
+                    <th class="px-3.5 py-3">Residuo / Material</th>
+                    <th class="px-3.5 py-3">Cambios (Valor Actual en BD → Nuevo Valor Excel)</th>
+                  </tr>
+                </thead>
+                <tbody id="cm-diff-tbody" class="divide-y divide-slate-100 text-slate-700 bg-white"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- ESTADO VACÍO SI NO HAY CAMBIOS -->
+          <div id="cm-empty-changes" class="hidden p-8 text-center rounded-2xl bg-emerald-50/60 border border-emerald-200">
+            <div class="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-700 mx-auto flex items-center justify-center mb-3">
+              <i data-lucide="check-circle-2" class="w-6 h-6"></i>
+            </div>
+            <h4 class="text-sm font-extrabold text-pt-dark">Sin diferencias por aplicar</h4>
+            <p class="text-xs text-pt-muted mt-1">Todos los registros encontrados en la base de datos coinciden exactamente con el archivo Excel (tolerancia 0.001).</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- PIE DEL MODAL -->
+      <div class="px-6 py-4 border-t border-slate-200 bg-slate-50/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div id="cm-footer-selection-info" class="text-xs font-semibold text-pt-muted">
+          Selecciona el tipo de registro y un archivo Excel para iniciar el análisis.
+        </div>
+        <div class="flex items-center gap-2.5">
+          <button type="button" onclick="closeCorreccionMasivaModal()"
+            class="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-extrabold transition cursor-pointer">
+            Cancelar
+          </button>
+          <button type="button" id="btn-cm-confirmar" onclick="confirmarCorreccionMasiva()" disabled
+            class="hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-pt-green hover:bg-pt-greenHover disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-extrabold shadow-sm transition cursor-pointer">
+            <i data-lucide="check-check" class="w-4 h-4"></i>
+            <span id="btn-cm-confirmar-text">Confirmar y Actualizar 0 Registros</span>
+          </button>
         </div>
       </div>
     </div>
@@ -2519,8 +2747,15 @@
       }
     }
 
-    // Atajos de teclado y Fullscreen para Modo Presentación
+    // Atajos de teclado y Fullscreen para Modo Presentación y Modal Corrección Masiva
     document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !isPresentationMode) {
+        const cmModal = document.getElementById('modal-correccion-masiva');
+        if (cmModal && !cmModal.classList.contains('hidden')) {
+          closeCorreccionMasivaModal();
+          return;
+        }
+      }
       if (!isPresentationMode) return;
       if (e.key === 'Escape') {
         exitPresentationMode();
@@ -2536,6 +2771,415 @@
       }
     });
     document.addEventListener('fullscreenchange', syncFullscreenButtonUI);
+
+    // =====================================================
+    // MÓDULO CORRECCIÓN MASIVA (3 PASOS: TIPO -> EXCEL -> PREVIEW/CONFIRMAR)
+    // =====================================================
+    let cmState = {
+      tipo: '',
+      file: null,
+      previewData: null,
+      selectedIndices: new Set(),
+      busy: false
+    };
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function updateCmStepIndicators(activeStep) {
+      for (let s = 1; s <= 3; s++) {
+        const el = document.getElementById(`cm-step-ind-${s}`);
+        if (!el) continue;
+        const badge = el.querySelector('span');
+        if (s < activeStep) {
+          el.className = 'flex items-center gap-2 font-bold text-pt-greenHover';
+          if (badge) badge.className = 'w-6 h-6 rounded-full bg-pt-green text-white flex items-center justify-center text-[11px] font-extrabold';
+        } else if (s === activeStep) {
+          el.className = 'flex items-center gap-2 font-extrabold text-pt-blue';
+          if (badge) badge.className = 'w-6 h-6 rounded-full bg-pt-blue text-white flex items-center justify-center text-[11px] font-extrabold';
+        } else {
+          el.className = 'flex items-center gap-2 font-semibold text-slate-400';
+          if (badge) badge.className = 'w-6 h-6 rounded-full bg-slate-200 text-slate-600 flex items-center justify-center text-[11px] font-extrabold';
+        }
+      }
+    }
+
+    function openCorreccionMasivaModal(preselectTipo = '') {
+      cmState = { tipo: '', file: null, previewData: null, selectedIndices: new Set(), busy: false };
+
+      const modal = document.getElementById('modal-correccion-masiva');
+      const targetBadge = document.getElementById('cm-target-badge');
+      if (targetBadge) {
+        targetBadge.textContent = isDemoMode ? 'Modo Demo (Memoria)' : 'Supabase';
+        targetBadge.className = isDemoMode
+          ? 'px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-amber-100 text-amber-800'
+          : 'px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-pt-blueLight text-pt-blue';
+      }
+
+      const fileInput = document.getElementById('cm-file-input');
+      if (fileInput) fileInput.value = '';
+      document.getElementById('cm-file-name').textContent = 'Ningún archivo seleccionado';
+      document.getElementById('cm-file-hint').textContent = 'Arrastra tu archivo .xlsx aquí o selecciónalo desde tu equipo. No se modificará la BD aún.';
+
+      document.getElementById('cm-setup-panel').classList.remove('hidden');
+      document.getElementById('cm-preview-panel').classList.add('hidden');
+      document.getElementById('btn-cm-confirmar').classList.add('hidden');
+      document.getElementById('btn-cm-confirmar').disabled = true;
+      document.getElementById('cm-footer-selection-info').textContent = 'Selecciona el tipo de registro y un archivo Excel para iniciar el análisis.';
+
+      selectCmTipo(preselectTipo === 'entradas' || preselectTipo === 'salidas' ? preselectTipo : '');
+      modal.classList.remove('hidden');
+      document.body.classList.add('overflow-hidden');
+      lucide.createIcons();
+    }
+
+    function closeCorreccionMasivaModal() {
+      const modal = document.getElementById('modal-correccion-masiva');
+      if (modal) modal.classList.add('hidden');
+      if (!isPresentationMode) document.body.classList.remove('overflow-hidden');
+    }
+
+    function selectCmTipo(tipo) {
+      cmState.tipo = tipo;
+      const cardEnt = document.getElementById('cm-card-entradas');
+      const cardSal = document.getElementById('cm-card-salidas');
+
+      if (cardEnt) {
+        cardEnt.className = tipo === 'entradas'
+          ? 'p-4 rounded-2xl border-2 border-pt-blue bg-sky-50/70 ring-2 ring-pt-blue/20 text-left transition-all flex items-start gap-3 cursor-pointer'
+          : 'p-4 rounded-2xl border-2 border-slate-200 hover:border-pt-blue bg-white text-left transition-all flex items-start gap-3 cursor-pointer';
+      }
+      if (cardSal) {
+        cardSal.className = tipo === 'salidas'
+          ? 'p-4 rounded-2xl border-2 border-pt-green bg-lime-50/60 ring-2 ring-pt-green/20 text-left transition-all flex items-start gap-3 cursor-pointer'
+          : 'p-4 rounded-2xl border-2 border-slate-200 hover:border-pt-green bg-white text-left transition-all flex items-start gap-3 cursor-pointer';
+      }
+
+      updateCmStepIndicators(tipo ? 2 : 1);
+      syncCmAnalyzeButton();
+    }
+
+    function onCmFileSelected(file) {
+      if (!file) return;
+      if (!file.name.toLowerCase().endsWith('.xlsx') && !file.name.toLowerCase().endsWith('.xlsm')) {
+        showToast('Selecciona un archivo Excel válido (.xlsx).', 'error');
+        return;
+      }
+      cmState.file = file;
+      const kb = (file.size / 1024).toFixed(1);
+      document.getElementById('cm-file-name').textContent = file.name;
+      document.getElementById('cm-file-hint').textContent = `Archivo listo (${kb} KB). Presiona "Analizar Cambios" para comparar sin guardar.`;
+      syncCmAnalyzeButton();
+    }
+
+    function syncCmAnalyzeButton() {
+      const btn = document.getElementById('btn-cm-analizar');
+      if (!btn) return;
+      btn.disabled = cmState.busy || !cmState.tipo || !cmState.file;
+    }
+
+    function resetCmToSetup() {
+      cmState.previewData = null;
+      cmState.selectedIndices = new Set();
+      document.getElementById('cm-setup-panel').classList.remove('hidden');
+      document.getElementById('cm-preview-panel').classList.add('hidden');
+      document.getElementById('btn-cm-confirmar').classList.add('hidden');
+      document.getElementById('btn-cm-confirmar').disabled = true;
+      document.getElementById('cm-footer-selection-info').textContent = 'Ajusta el tipo de registro o selecciona otro archivo Excel.';
+      updateCmStepIndicators(cmState.tipo ? 2 : 1);
+      syncCmAnalyzeButton();
+    }
+
+    function formatCmFieldDiffs(item, tipo) {
+      const antes = item.antes || {};
+      const despues = item.despues || {};
+      const fields = item.campos_modificados || [];
+      const chips = [];
+
+      const makeRow = (label, vAntes, vDespues, unit = '', decimals = 2) => `
+        <div class="flex flex-wrap items-center gap-1.5 py-0.5">
+          <span class="font-bold text-slate-600">${label}:</span>
+          <span class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 line-through">${fmt(vAntes, decimals)}${unit}</span>
+          <span class="text-slate-400 font-bold">→</span>
+          <span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 font-extrabold">${fmt(vDespues, decimals)}${unit}</span>
+        </div>
+      `;
+
+      if (tipo === 'entradas') {
+        if (fields.includes('cantidad')) {
+          chips.push(makeRow('Cantidad', antes.cantidad, despues.cantidad, ' kg', 2));
+        }
+        if (fields.includes('co2_sin_emitir_ec')) {
+          chips.push(makeRow('CO2e (EC)', antes.co2_tco2e, despues.co2_tco2e, ' tCO2e', 3));
+        }
+        if (fields.includes('arboles_sin_talar_cono')) {
+          chips.push(makeRow('Árboles', antes.arboles_sin_talar_cono, despues.arboles_sin_talar_cono, '', 2));
+        }
+        if (fields.includes('energia_kwh_cono')) {
+          chips.push(makeRow('Energía', antes.energia_kwh_cono, despues.energia_kwh_cono, ' kW/hr', 2));
+        }
+        if (fields.includes('agua_litros_cono')) {
+          chips.push(makeRow('Agua', antes.agua_litros_cono, despues.agua_litros_cono, ' L', 2));
+        }
+        if (fields.includes('combustible_litros_cono')) {
+          chips.push(makeRow('Combustible', antes.combustible_litros_cono, despues.combustible_litros_cono, ' L', 2));
+        }
+        if (item.co2_calculado_respaldo) {
+          chips.push(`<span class="inline-block mt-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">CO2 calculado auto (respaldo)</span>`);
+        }
+      } else {
+        if (fields.includes('especificacion_raw')) {
+          chips.push(`
+            <div class="flex flex-wrap items-center gap-1.5 py-0.5">
+              <span class="font-bold text-slate-600">Especificación:</span>
+              <span class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 line-through">${escapeHtml(antes.especificacion_raw)}</span>
+              <span class="text-slate-400 font-bold">→</span>
+              <span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 font-extrabold">${escapeHtml(despues.especificacion_raw)}</span>
+            </div>
+          `);
+        }
+        if (fields.includes('peso_unitario_kg')) {
+          chips.push(makeRow('Peso Unit.', antes.peso_unitario_kg, despues.peso_unitario_kg, ' kg', 2));
+        }
+        if (fields.includes('piezas')) {
+          chips.push(makeRow('Piezas', antes.piezas, despues.piezas, ' pz', 0));
+        }
+        if (fields.includes('total_kg')) {
+          chips.push(makeRow('Total', antes.total_kg, despues.total_kg, ' kg', 2));
+        }
+        if (fields.includes('ton_co2_ec')) {
+          chips.push(makeRow('CO2EC', antes.ton_co2_ec, despues.ton_co2_ec, ' tCO2e', 3));
+        }
+        if (fields.includes('ton_co2_sec')) {
+          chips.push(makeRow('CO2sEC', antes.ton_co2_sec, despues.ton_co2_sec, ' tCO2e', 3));
+        }
+        if (fields.includes('ton_co2_sin_emitir')) {
+          chips.push(makeRow('CO2e Sin Emitir', antes.ton_co2_sin_emitir, despues.ton_co2_sin_emitir, ' tCO2e', 3));
+        }
+      }
+
+      return chips.join('');
+    }
+
+    async function analizarCorreccionMasiva() {
+      if (!cmState.tipo || !cmState.file || cmState.busy) return;
+      cmState.busy = true;
+      const btn = document.getElementById('btn-cm-analizar');
+      const txt = document.getElementById('btn-cm-analizar-text');
+      btn.disabled = true;
+      txt.textContent = 'Analizando diferencias...';
+
+      const formData = new FormData();
+      formData.append('tipo', cmState.tipo);
+      formData.append('file', cmState.file);
+      formData.append('demo', isDemoMode ? 'true' : 'false');
+
+      try {
+        const res = await fetch('/api/correccion-masiva/preview', {
+          method: 'POST',
+          body: formData
+        });
+        if (res.status === 401) { window.location.href = '/login'; return; }
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Error al analizar el archivo Excel.');
+
+        cmState.previewData = data;
+        cmState.selectedIndices = new Set((data.cambios || []).map((_, idx) => idx));
+        renderCmPreview(data);
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        cmState.busy = false;
+        txt.textContent = 'Analizar Cambios (Sin guardar aún)';
+        syncCmAnalyzeButton();
+      }
+    }
+
+    function renderCmPreview(data) {
+      const r = data.resumen || {};
+      const cambios = data.cambios || [];
+
+      document.getElementById('cm-stat-analizados').textContent = fmt(r.analizados || 0, 0);
+      document.getElementById('cm-stat-cambios').textContent = fmt(r.con_cambios || 0, 0);
+      document.getElementById('cm-stat-iguales').textContent = fmt(r.sin_cambios || 0, 0);
+      document.getElementById('cm-stat-no-encontrados').textContent = fmt(r.no_encontrados || 0, 0);
+
+      const tipoLabel = data.tipo === 'entradas' ? 'Entradas (entradas_ambientales)' : 'Salidas (salidas_ambientales)';
+      document.getElementById('cm-preview-subtitle').textContent =
+        `Archivo: ${data.archivo} • Destino: ${tipoLabel}${data.demo ? ' • MODO DEMO' : ''}`;
+
+      const nfNote = document.getElementById('cm-notfound-note');
+      const nfTxt = document.getElementById('cm-notfound-note-text');
+      if ((r.no_encontrados || 0) > 0) {
+        nfNote.classList.remove('hidden');
+        nfTxt.textContent = `${r.no_encontrados} fila(s) del Excel no coinciden con registros existentes en la BD y serán omitidas (para insertar registros nuevos utiliza la carga normal).`;
+      } else {
+        nfNote.classList.add('hidden');
+      }
+
+      const tbody = document.getElementById('cm-diff-tbody');
+      const tableWrap = document.getElementById('cm-table-wrapper');
+      const emptyBox = document.getElementById('cm-empty-changes');
+      const selectAllCb = document.getElementById('cm-select-all');
+
+      if (!cambios.length) {
+        tableWrap.classList.add('hidden');
+        emptyBox.classList.remove('hidden');
+        tbody.innerHTML = '';
+        if (selectAllCb) selectAllCb.checked = false;
+      } else {
+        tableWrap.classList.remove('hidden');
+        emptyBox.classList.add('hidden');
+        if (selectAllCb) selectAllCb.checked = true;
+
+        tbody.innerHTML = cambios.map((item, idx) => {
+          const k = item.llave || {};
+          const anioTxt = k.anio ? String(k.anio) : (k.fecha_entrega ? String(k.fecha_entrega).slice(0, 4) : '-');
+          const subFecha = (data.tipo === 'salidas' && k.fecha_entrega)
+            ? `<div class="text-[10px] text-slate-400 font-medium">${escapeHtml(k.fecha_entrega)}</div>` : '';
+          const ocBadge = (data.tipo === 'salidas' && k.orden_compra)
+            ? `<div class="text-[10px] text-pt-blue font-semibold">OC: ${escapeHtml(k.orden_compra)}</div>` : '';
+          return `
+            <tr class="hover:bg-slate-50/90 transition align-top">
+              <td class="px-3.5 py-3 text-center">
+                <input type="checkbox" class="cm-row-cb w-4 h-4 rounded accent-pt-blue cursor-pointer"
+                  data-idx="${idx}" checked onchange="toggleCmRow(${idx}, this.checked)">
+              </td>
+              <td class="px-3.5 py-3 font-extrabold text-pt-dark">
+                <div>${escapeHtml(k.sitio)}</div>
+                <div class="text-[10px] font-semibold text-slate-400">ID #${item.id}</div>
+              </td>
+              <td class="px-3 py-3 font-semibold text-slate-600">
+                <div>${escapeHtml(anioTxt)}</div>
+                ${subFecha}
+              </td>
+              <td class="px-3 py-3 font-semibold text-slate-600">${escapeHtml(k.mes || '-')}</td>
+              <td class="px-3.5 py-3 font-semibold text-slate-700">
+                <div>${escapeHtml(k.residuo || '-')}</div>
+                ${ocBadge}
+              </td>
+              <td class="px-3.5 py-3 text-[11px] leading-snug">
+                ${formatCmFieldDiffs(item, data.tipo)}
+              </td>
+            </tr>
+          `;
+        }).join('');
+      }
+
+      document.getElementById('cm-setup-panel').classList.add('hidden');
+      document.getElementById('cm-preview-panel').classList.remove('hidden');
+      document.getElementById('btn-cm-confirmar').classList.remove('hidden');
+      updateCmStepIndicators(3);
+      updateCmConfirmButton();
+      lucide.createIcons();
+    }
+
+    function toggleCmSelectAll(checked) {
+      const cambios = cmState.previewData?.cambios || [];
+      cmState.selectedIndices = checked ? new Set(cambios.map((_, i) => i)) : new Set();
+      document.querySelectorAll('.cm-row-cb').forEach(cb => { cb.checked = checked; });
+      updateCmConfirmButton();
+    }
+
+    function toggleCmRow(idx, checked) {
+      if (checked) {
+        cmState.selectedIndices.add(idx);
+      } else {
+        cmState.selectedIndices.delete(idx);
+      }
+      const total = (cmState.previewData?.cambios || []).length;
+      const selectAllCb = document.getElementById('cm-select-all');
+      if (selectAllCb) {
+        selectAllCb.checked = total > 0 && cmState.selectedIndices.size === total;
+      }
+      updateCmConfirmButton();
+    }
+
+    function updateCmConfirmButton() {
+      const total = (cmState.previewData?.cambios || []).length;
+      const selCount = cmState.selectedIndices.size;
+      const btn = document.getElementById('btn-cm-confirmar');
+      const txt = document.getElementById('btn-cm-confirmar-text');
+      const info = document.getElementById('cm-footer-selection-info');
+
+      if (btn) btn.disabled = cmState.busy || selCount === 0;
+      if (txt) txt.textContent = `Confirmar y Actualizar ${selCount} Registro${selCount === 1 ? '' : 's'}`;
+      if (info) {
+        info.textContent = total > 0
+          ? `${selCount} de ${total} registro(s) con cambios seleccionados para actualizar.`
+          : 'No hay registros con diferencias para actualizar.';
+      }
+    }
+
+    async function confirmarCorreccionMasiva() {
+      if (!cmState.previewData || cmState.selectedIndices.size === 0 || cmState.busy) return;
+      cmState.busy = true;
+      const btn = document.getElementById('btn-cm-confirmar');
+      const txt = document.getElementById('btn-cm-confirmar-text');
+      btn.disabled = true;
+      txt.textContent = 'Actualizando base de datos...';
+
+      const cambios = cmState.previewData.cambios || [];
+      const registros = Array.from(cmState.selectedIndices)
+        .sort((a, b) => a - b)
+        .map(idx => ({
+          id: cambios[idx].id,
+          despues: cambios[idx].despues
+        }));
+
+      try {
+        const res = await fetch('/api/correccion-masiva/aplicar', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tipo: cmState.previewData.tipo,
+            registros,
+            demo: isDemoMode
+          })
+        });
+        if (res.status === 401) { window.location.href = '/login'; return; }
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Error al aplicar la corrección masiva.');
+
+        showToast(data.mensaje || `${data.actualizados} registros actualizados.`, 'success');
+        closeCorreccionMasivaModal();
+        await loadDashboard();
+        if (currentSection === 'database') {
+          await loadDatabaseTable();
+        }
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        cmState.busy = false;
+        updateCmConfirmButton();
+      }
+    }
+
+    function setupCmDropzone() {
+      const zone = document.getElementById('cm-dropzone');
+      if (!zone) return;
+      ['dragenter', 'dragover'].forEach(ev => {
+        zone.addEventListener(ev, (e) => {
+          e.preventDefault();
+          zone.classList.add('border-pt-blue', 'bg-sky-50/70');
+        });
+      });
+      ['dragleave', 'drop'].forEach(ev => {
+        zone.addEventListener(ev, (e) => {
+          e.preventDefault();
+          zone.classList.remove('border-pt-blue', 'bg-sky-50/70');
+        });
+      });
+      zone.addEventListener('drop', (e) => {
+        const file = e.dataTransfer?.files?.[0];
+        if (file) onCmFileSelected(file);
+      });
+    }
 
     // =====================================================
     // VERIFICACIÓN PERIÓDICA DE SALUD DEL SERVIDOR
@@ -2564,6 +3208,7 @@
       lucide.createIcons();
       setupDragAndDrop('drop-entradas', 'entradas');
       setupDragAndDrop('drop-salidas', 'salidas');
+      setupCmDropzone();
       checkHealth();
       setInterval(checkHealth, 30000);
       loadDashboard();

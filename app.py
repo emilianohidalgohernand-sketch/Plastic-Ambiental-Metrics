@@ -33,6 +33,7 @@ from ingesta_v2 import (
     build_entrada_dedup_key,
     build_salida_dedup_key,
     generar_datos_demo,
+    normalizar_mes,
     parse_entradas_excel,
     parse_salidas_excel,
 )
@@ -487,6 +488,98 @@ class StorageManager:
     def clear_demo(self):
         self.demo_data["entradas_ambientales"] = []
         self.demo_data["salidas_ambientales"] = []
+
+    def update_records(
+        self,
+        table_name: str,
+        updates: List[Dict[str, Any]],
+        demo: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        Ejecuta UPDATE por `id` sobre la tabla indicada (Supabase, Demo o respaldo local)
+        restringiendo estrictamente los campos permitidos por tabla.
+        """
+        allowed_cols = {
+            "entradas_ambientales": {
+                "cantidad",
+                "co2_sin_emitir_ec",
+                "arboles_sin_talar_cono",
+                "energia_kwh_cono",
+                "agua_litros_cono",
+                "combustible_litros_cono",
+            },
+            "salidas_ambientales": {
+                "fecha_entrega",
+                "mes",
+                "orden_compra",
+                "especificacion_raw",
+                "peso_unitario_kg",
+                "piezas",
+                "total_kg",
+                "ton_co2_ec",
+                "ton_co2_sec",
+                "ton_co2_sin_emitir",
+            },
+        }
+        if table_name not in allowed_cols:
+            raise ValueError(f"Tabla no soportada para actualización: {table_name}")
+
+        whitelist = allowed_cols[table_name]
+        sanitized: List[Tuple[int, Dict[str, Any]]] = []
+        for item in updates:
+            rec_id = int(item["id"])
+            raw_after = item.get("despues") or {}
+            payload = {k: v for k, v in raw_after.items() if k in whitelist}
+            if payload:
+                sanitized.append((rec_id, payload))
+
+        if not sanitized:
+            storage_used = "demo" if demo else (
+                "supabase" if (self.client and self.supabase_tables_ready.get(table_name)) else "local_fallback"
+            )
+            return {"actualizados": 0, "errores": [], "storage": storage_used}
+
+        if demo:
+            by_id = {int(r.get("id", -1)): r for r in self.demo_data.get(table_name, [])}
+            updated = 0
+            errores: List[str] = []
+            for rec_id, payload in sanitized:
+                target = by_id.get(rec_id)
+                if target is None:
+                    errores.append(f"ID {rec_id} no encontrado en Demo")
+                    continue
+                target.update(payload)
+                updated += 1
+            return {"actualizados": updated, "errores": errores, "storage": "demo"}
+
+        if self.client and not self.supabase_tables_ready.get(table_name):
+            self.check_supabase_tables()
+
+        if self.client and self.supabase_tables_ready.get(table_name):
+            updated = 0
+            errores = []
+            for rec_id, payload in sanitized:
+                try:
+                    self.client.table(table_name).update(payload).eq("id", rec_id).execute()
+                    updated += 1
+                except Exception as e:
+                    errores.append(f"ID {rec_id}: {str(e)}")
+            return {"actualizados": updated, "errores": errores, "storage": "supabase"}
+
+        # Fallback local persistente
+        by_id = {int(r.get("id", -1)): r for r in self._local_data.get(table_name, [])}
+        updated = 0
+        errores = []
+        for rec_id, payload in sanitized:
+            target = by_id.get(rec_id)
+            if target is None:
+                errores.append(f"ID {rec_id} no encontrado en caché local")
+                continue
+            target.update(payload)
+            updated += 1
+        if updated:
+            self._save_local()
+        return {"actualizados": updated, "errores": errores, "storage": "local_fallback"}
 
 
 storage = StorageManager(supabase_client)
@@ -1340,6 +1433,7 @@ async def upload_entradas(
     }
 
 
+
 @app.post("/api/upload/salidas")
 async def upload_salidas(
     file: UploadFile = File(...),
@@ -1383,6 +1477,367 @@ async def upload_salidas(
         "mensaje": mensaje,
         "storage": save_res["storage"],
         "demo": demo,
+    }
+
+
+# ==========================================
+# CORRECCIÓN MASIVA (PREVIEW + APLICAR)
+# ==========================================
+CORRECCION_TOLERANCIA = 0.001
+
+ENTRADAS_DIFF_FIELDS = [
+    ("cantidad", "Cantidad (kg)"),
+    ("co2_sin_emitir_ec", "CO2e Sin Emitir (kg)"),
+    ("arboles_sin_talar_cono", "Árboles Sin Talar"),
+    ("energia_kwh_cono", "Energía (kW/hr)"),
+    ("agua_litros_cono", "Agua (L)"),
+    ("combustible_litros_cono", "Combustible (L)"),
+]
+
+SALIDAS_DIFF_FIELDS = [
+    ("peso_unitario_kg", "Peso Unit. (kg)"),
+    ("piezas", "Piezas (PZ)"),
+    ("total_kg", "Total (kg)"),
+    ("ton_co2_ec", "CO2EC (tCO2e)"),
+    ("ton_co2_sec", "CO2sEC (tCO2e)"),
+    ("ton_co2_sin_emitir", "CO2e Sin Emitir (tCO2e)"),
+]
+
+
+def _norm_upper_trim(val: Any) -> str:
+    """Normaliza llaves de búsqueda equivalente a UPPER(TRIM(...)) sin acentos."""
+    if val is None:
+        return ""
+    s = re.sub(r"\s+", " ", str(val).strip())
+    s = "".join(c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c))
+    return s.upper()
+
+
+def _calcular_co2_respaldo_entrada(residuo: str, cantidad_kg: float) -> Tuple[float, bool]:
+    """
+    Cálculo automático de respaldo para `co2_sin_emitir_ec` (almacenado en kg CO2e)
+    cuando la celda viene vacía o en 0 en el Excel corregido.
+      - Playo: cantidad * 3.5 kg CO2e (equiv. (cantidad/1000) * 3.5 tCO2e)
+      - Cono: cantidad * 1.198 kg CO2e (equiv. (cantidad*1.198)/1000 tCO2e)
+      - Cartón: cantidad * 0.852 kg CO2e
+    """
+    if cantidad_kg <= 0:
+        return 0.0, False
+    res_up = _norm_upper_trim(residuo)
+    if "PLAYO" in res_up:
+        return round(cantidad_kg * 3.5, 6), True
+    if "CONO" in res_up:
+        return round(cantidad_kg * 1.198, 6), True
+    if "CARTON" in res_up:
+        return round(cantidad_kg * 0.852, 6), True
+    return 0.0, False
+
+
+def _key_entrada_cm(rec: Dict[str, Any]) -> Tuple[str, int, str, str]:
+    return (
+        _norm_upper_trim(rec.get("sitio")),
+        int(rec.get("anio") or 0),
+        _norm_upper_trim(normalizar_mes(rec.get("mes"))),
+        _norm_upper_trim(rec.get("residuo")),
+    )
+
+
+def _key_salida_cm_primary(rec: Dict[str, Any]) -> Tuple[str, str, str, str]:
+    fecha = rec.get("fecha_entrega") if rec.get("fecha_entrega") is not None else rec.get("fecha")
+    cliente = rec.get("sitio_cliente") if rec.get("sitio_cliente") is not None else rec.get("cliente")
+    oc = rec.get("orden_compra") or ""
+    spec = rec.get("especificacion_raw") if rec.get("especificacion_raw") is not None else rec.get("especificacion")
+    return (
+        _norm_upper_trim(fecha),
+        _norm_upper_trim(cliente),
+        _norm_upper_trim(oc),
+        _norm_upper_trim(spec),
+    )
+
+
+def _key_salida_cm_fallback(rec: Dict[str, Any]) -> Optional[Tuple[str, str, str]]:
+    oc = _norm_upper_trim(rec.get("orden_compra") or "")
+    if not oc:
+        return None
+    fecha = rec.get("fecha_entrega") if rec.get("fecha_entrega") is not None else rec.get("fecha")
+    cliente = rec.get("sitio_cliente") if rec.get("sitio_cliente") is not None else rec.get("cliente")
+    return (
+        _norm_upper_trim(fecha),
+        _norm_upper_trim(cliente),
+        oc,
+    )
+
+
+def _diff_numeric_fields(
+    db_row: Dict[str, Any],
+    excel_row: Dict[str, Any],
+    field_specs: List[Tuple[str, str]],
+    extra_text_fields: Optional[List[str]] = None,
+) -> List[str]:
+    changed: List[str] = []
+    for field_name, _ in field_specs:
+        v_db = float(db_row.get(field_name) or 0.0)
+        v_ex = float(excel_row.get(field_name) or 0.0)
+        if abs(v_ex - v_db) > CORRECCION_TOLERANCIA:
+            changed.append(field_name)
+    for t_field in (extra_text_fields or []):
+        if _norm_upper_trim(db_row.get(t_field)) != _norm_upper_trim(excel_row.get(t_field)):
+            changed.append(t_field)
+    return changed
+
+
+@app.post("/api/correccion-masiva/preview")
+async def correccion_masiva_preview(
+    tipo: str = Form(...),
+    file: UploadFile = File(...),
+    demo: bool = Form(False),
+):
+    tipo_clean = (tipo or "").strip().lower()
+    if tipo_clean not in {"entradas", "salidas"}:
+        raise HTTPException(status_code=400, detail="El tipo debe ser 'entradas' o 'salidas'.")
+    if not file.filename or not file.filename.lower().endswith((".xlsx", ".xlsm")):
+        raise HTTPException(status_code=400, detail="El archivo debe ser formato Excel (.xlsx).")
+
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="El archivo recibido está vacío.")
+
+    table_name = "entradas_ambientales" if tipo_clean == "entradas" else "salidas_ambientales"
+
+    try:
+        if tipo_clean == "entradas":
+            parsed = parse_entradas_excel(content, filename=file.filename)
+        else:
+            parsed = parse_salidas_excel(content, filename=file.filename)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Error leyendo Excel de {tipo_clean}: {str(e)}")
+
+    excel_rows = parsed["records"]
+    existing_rows = storage.get_records(table_name, demo=demo)
+
+    cambios: List[Dict[str, Any]] = []
+    no_encontrados_muestra: List[Dict[str, Any]] = []
+    sin_cambios = 0
+    no_encontrados = 0
+    matched_db_ids = set()
+
+    if tipo_clean == "entradas":
+        db_index: Dict[Tuple[str, int, str, str], List[Dict[str, Any]]] = {}
+        for r in existing_rows:
+            db_index.setdefault(_key_entrada_cm(r), []).append(r)
+
+        for ex in excel_rows:
+            ex_work = dict(ex)
+            co2_respaldo = False
+            if float(ex_work.get("co2_sin_emitir_ec") or 0.0) <= 0.0 and float(ex_work.get("cantidad") or 0.0) > 0.0:
+                calc_co2, used_fallback = _calcular_co2_respaldo_entrada(
+                    str(ex_work.get("residuo") or ""),
+                    float(ex_work.get("cantidad") or 0.0),
+                )
+                if used_fallback:
+                    ex_work["co2_sin_emitir_ec"] = calc_co2
+                    co2_respaldo = True
+
+            key = _key_entrada_cm(ex_work)
+            candidates = [r for r in db_index.get(key, []) if int(r.get("id") or -1) not in matched_db_ids]
+            if not candidates:
+                no_encontrados += 1
+                if len(no_encontrados_muestra) < 25:
+                    no_encontrados_muestra.append({
+                        "sitio": ex_work.get("sitio", ""),
+                        "anio": ex_work.get("anio", ""),
+                        "mes": ex_work.get("mes", ""),
+                        "residuo": ex_work.get("residuo", ""),
+                        "cantidad": float(ex_work.get("cantidad") or 0.0),
+                    })
+                continue
+
+            # Preferir coincidencia idéntica en el bucket para evitar falsos positivos con filas duplicadas
+            chosen = None
+            chosen_diff: List[str] = []
+            for cand in candidates:
+                diff = _diff_numeric_fields(cand, ex_work, ENTRADAS_DIFF_FIELDS)
+                if not diff:
+                    chosen = cand
+                    chosen_diff = []
+                    break
+            if chosen is None:
+                chosen = candidates[0]
+                chosen_diff = _diff_numeric_fields(chosen, ex_work, ENTRADAS_DIFF_FIELDS)
+
+            matched_db_ids.add(int(chosen.get("id")))
+            if not chosen_diff:
+                sin_cambios += 1
+                continue
+
+            antes = {
+                "cantidad": round(float(chosen.get("cantidad") or 0.0), 4),
+                "co2_sin_emitir_ec": round(float(chosen.get("co2_sin_emitir_ec") or 0.0), 6),
+                "co2_tco2e": round(float(chosen.get("co2_sin_emitir_ec") or 0.0) / 1000.0, 4),
+                "arboles_sin_talar_cono": round(float(chosen.get("arboles_sin_talar_cono") or 0.0), 4),
+                "energia_kwh_cono": round(float(chosen.get("energia_kwh_cono") or 0.0), 4),
+                "agua_litros_cono": round(float(chosen.get("agua_litros_cono") or 0.0), 4),
+                "combustible_litros_cono": round(float(chosen.get("combustible_litros_cono") or 0.0), 4),
+            }
+            despues = {
+                "cantidad": round(float(ex_work.get("cantidad") or 0.0), 4),
+                "co2_sin_emitir_ec": round(float(ex_work.get("co2_sin_emitir_ec") or 0.0), 6),
+                "co2_tco2e": round(float(ex_work.get("co2_sin_emitir_ec") or 0.0) / 1000.0, 4),
+                "arboles_sin_talar_cono": round(float(ex_work.get("arboles_sin_talar_cono") or 0.0), 4),
+                "energia_kwh_cono": round(float(ex_work.get("energia_kwh_cono") or 0.0), 4),
+                "agua_litros_cono": round(float(ex_work.get("agua_litros_cono") or 0.0), 4),
+                "combustible_litros_cono": round(float(ex_work.get("combustible_litros_cono") or 0.0), 4),
+            }
+            cambios.append({
+                "id": int(chosen.get("id")),
+                "llave": {
+                    "sitio": chosen.get("sitio") or ex_work.get("sitio", ""),
+                    "anio": int(chosen.get("anio") or ex_work.get("anio") or 0),
+                    "mes": chosen.get("mes") or ex_work.get("mes", ""),
+                    "residuo": chosen.get("residuo") or ex_work.get("residuo", ""),
+                },
+                "antes": antes,
+                "despues": despues,
+                "campos_modificados": chosen_diff,
+                "co2_calculado_respaldo": co2_respaldo,
+            })
+    else:
+        db_prim: Dict[Tuple[str, str, str, str], List[Dict[str, Any]]] = {}
+        db_fb: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = {}
+        for r in existing_rows:
+            db_prim.setdefault(_key_salida_cm_primary(r), []).append(r)
+            fk = _key_salida_cm_fallback(r)
+            if fk is not None:
+                db_fb.setdefault(fk, []).append(r)
+
+        for ex in excel_rows:
+            pk = _key_salida_cm_primary(ex)
+            candidates = [r for r in db_prim.get(pk, []) if int(r.get("id") or -1) not in matched_db_ids]
+            used_fallback_key = False
+            if not candidates:
+                fk = _key_salida_cm_fallback(ex)
+                if fk is not None:
+                    candidates = [r for r in db_fb.get(fk, []) if int(r.get("id") or -1) not in matched_db_ids]
+                    used_fallback_key = bool(candidates)
+
+            if not candidates:
+                no_encontrados += 1
+                if len(no_encontrados_muestra) < 25:
+                    fecha_s = str(ex.get("fecha_entrega") or "")
+                    no_encontrados_muestra.append({
+                        "sitio": ex.get("sitio_cliente", ""),
+                        "anio": fecha_s[:4] if len(fecha_s) >= 4 else "",
+                        "mes": ex.get("mes", ""),
+                        "residuo": ex.get("especificacion_raw", ""),
+                        "orden_compra": ex.get("orden_compra", ""),
+                        "total_kg": float(ex.get("total_kg") or 0.0),
+                    })
+                continue
+
+            extra_txt = ["especificacion_raw"] if used_fallback_key else []
+            chosen = None
+            chosen_diff = []
+            for cand in candidates:
+                diff = _diff_numeric_fields(cand, ex, SALIDAS_DIFF_FIELDS, extra_text_fields=extra_txt)
+                if not diff:
+                    chosen = cand
+                    chosen_diff = []
+                    break
+            if chosen is None:
+                chosen = candidates[0]
+                chosen_diff = _diff_numeric_fields(chosen, ex, SALIDAS_DIFF_FIELDS, extra_text_fields=extra_txt)
+
+            matched_db_ids.add(int(chosen.get("id")))
+            if not chosen_diff:
+                sin_cambios += 1
+                continue
+
+            fecha_val = str(chosen.get("fecha_entrega") or ex.get("fecha_entrega") or "")
+            anio_val = int(fecha_val[:4]) if len(fecha_val) >= 4 and fecha_val[:4].isdigit() else 0
+            antes = {
+                "especificacion_raw": str(chosen.get("especificacion_raw") or ""),
+                "peso_unitario_kg": round(float(chosen.get("peso_unitario_kg") or 0.0), 4),
+                "piezas": round(float(chosen.get("piezas") or 0.0), 4),
+                "total_kg": round(float(chosen.get("total_kg") or 0.0), 4),
+                "ton_co2_ec": round(float(chosen.get("ton_co2_ec") or 0.0), 6),
+                "ton_co2_sec": round(float(chosen.get("ton_co2_sec") or 0.0), 6),
+                "ton_co2_sin_emitir": round(float(chosen.get("ton_co2_sin_emitir") or 0.0), 6),
+            }
+            despues = {
+                "especificacion_raw": str(ex.get("especificacion_raw") or ""),
+                "peso_unitario_kg": round(float(ex.get("peso_unitario_kg") or 0.0), 4),
+                "piezas": round(float(ex.get("piezas") or 0.0), 4),
+                "total_kg": round(float(ex.get("total_kg") or 0.0), 4),
+                "ton_co2_ec": round(float(ex.get("ton_co2_ec") or 0.0), 6),
+                "ton_co2_sec": round(float(ex.get("ton_co2_sec") or 0.0), 6),
+                "ton_co2_sin_emitir": round(float(ex.get("ton_co2_sin_emitir") or 0.0), 6),
+            }
+            cambios.append({
+                "id": int(chosen.get("id")),
+                "llave": {
+                    "sitio": chosen.get("sitio_cliente") or ex.get("sitio_cliente", ""),
+                    "anio": anio_val,
+                    "fecha_entrega": fecha_val,
+                    "mes": chosen.get("mes") or ex.get("mes", ""),
+                    "residuo": ex.get("especificacion_raw") or chosen.get("especificacion_raw", ""),
+                    "orden_compra": chosen.get("orden_compra") or ex.get("orden_compra", ""),
+                },
+                "antes": antes,
+                "despues": despues,
+                "campos_modificados": chosen_diff,
+                "co2_calculado_respaldo": False,
+            })
+
+    return {
+        "success": True,
+        "tipo": tipo_clean,
+        "tabla": table_name,
+        "archivo": file.filename,
+        "hoja": parsed["hoja"],
+        "demo": demo,
+        "resumen": {
+            "analizados": len(excel_rows),
+            "con_cambios": len(cambios),
+            "sin_cambios": sin_cambios,
+            "no_encontrados": no_encontrados,
+        },
+        "cambios": cambios,
+        "no_encontrados_muestra": no_encontrados_muestra,
+    }
+
+
+class CorreccionRegistroItem(BaseModel):
+    id: int
+    despues: Dict[str, Any]
+
+
+class CorreccionAplicarRequest(BaseModel):
+    tipo: str
+    registros: List[CorreccionRegistroItem]
+    demo: bool = False
+
+
+@app.post("/api/correccion-masiva/aplicar")
+async def correccion_masiva_aplicar(req: CorreccionAplicarRequest):
+    tipo_clean = (req.tipo or "").strip().lower()
+    if tipo_clean not in {"entradas", "salidas"}:
+        raise HTTPException(status_code=400, detail="El tipo debe ser 'entradas' o 'salidas'.")
+    if not req.registros:
+        raise HTTPException(status_code=400, detail="No se recibieron registros seleccionados para actualizar.")
+
+    table_name = "entradas_ambientales" if tipo_clean == "entradas" else "salidas_ambientales"
+    updates_payload = [{"id": r.id, "despues": r.despues} for r in req.registros]
+    res = storage.update_records(table_name, updates_payload, demo=req.demo)
+    actualizados = res["actualizados"]
+    return {
+        "success": True,
+        "tipo": tipo_clean,
+        "tabla": table_name,
+        "actualizados": actualizados,
+        "errores": res["errores"],
+        "storage": res["storage"],
+        "demo": req.demo,
+        "mensaje": f"Corrección masiva completada: {actualizados} registros actualizados exitosamente.",
     }
 
 

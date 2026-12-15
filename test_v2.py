@@ -840,6 +840,156 @@ class TestPlasticTradeV2(unittest.TestCase):
         self.assertIn('id="bloque-a-entradas"', html)
         self.assertIn('id="bloque-b-salidas"', html)
 
+    def test_14_correccion_masiva_preview_y_aplicar(self):
+        """Valida Corrección Masiva (preview sin mutar, tolerancia 0.001, respaldo CO2, aplicar UPDATE) en Entradas y Salidas."""
+        # 0. Verificar protección de autenticación en ambos endpoints
+        anon = TestClient(app)
+        self.assertEqual(anon.post("/api/correccion-masiva/aplicar", json={"tipo": "entradas", "registros": []}).status_code, 401)
+
+        # Cargar simulación demo en memoria
+        self.assertEqual(self.client.post("/api/demo/simular").status_code, 200)
+        ent_before = storage.get_records("entradas_ambientales", demo=True)
+        quaker_ene_before = next(
+            r for r in ent_before if r["sitio"] == "Quaker Nau" and r["mes"] == "Enero" and r["residuo"] == "Playo"
+        )
+        self.assertEqual(quaker_ene_before["cantidad"], 18500.0)
+
+        # 1. ENTRADAS: Excel corregido con:
+        #    - Quaker Nau (con espacios/minúsculas) -> cantidad 18500 -> 20000 y Col L vacía (respaldo auto = 20000 * 3.5 = 70000)
+        #    - Alpura La Venta -> ruido flotante 16200.0004 (diff <= 0.001 -> sin_cambios)
+        #    - Sitio Inexistente -> no_encontrados
+        wb_e = openpyxl.Workbook()
+        ws_e = wb_e.active
+        ws_e.title = "Hoja1"
+        hdr_e = [""] * 23
+        hdr_e[0], hdr_e[1], hdr_e[2], hdr_e[3], hdr_e[4], hdr_e[11] = (
+            "Sitio", "Año", "Residuo", "Mes", "Cantidad", "co2 sin emitir por EC"
+        )
+        ws_e.append(hdr_e)
+
+        row_mod = [None] * 23
+        row_mod[0], row_mod[1], row_mod[2], row_mod[3], row_mod[4], row_mod[11] = (
+            "  quaker nau  ", 2026, "PLAYO", "enero", 20000.0, None
+        )
+        row_same = [None] * 23
+        row_same[0], row_same[1], row_same[2], row_same[3], row_same[4], row_same[11] = (
+            "Alpura La Venta", 2026, "Playo", "Enero", 16200.0004, 56700.0002
+        )
+        row_miss = [None] * 23
+        row_miss[0], row_miss[1], row_miss[2], row_miss[3], row_miss[4], row_miss[11] = (
+            "Sitio Fantasma", 2026, "Playo", "Enero", 1000.0, 3500.0
+        )
+        ws_e.append(row_mod)
+        ws_e.append(row_same)
+        ws_e.append(row_miss)
+        buf_e = io.BytesIO()
+        wb_e.save(buf_e)
+
+        res_prev_e = self.client.post(
+            "/api/correccion-masiva/preview",
+            files={"file": ("corregido_ent.xlsx", buf_e.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            data={"tipo": "entradas", "demo": "true"},
+        )
+        self.assertEqual(res_prev_e.status_code, 200)
+        pe = res_prev_e.json()
+        self.assertEqual(pe["resumen"]["analizados"], 3)
+        self.assertEqual(pe["resumen"]["con_cambios"], 1)
+        self.assertEqual(pe["resumen"]["sin_cambios"], 1)
+        self.assertEqual(pe["resumen"]["no_encontrados"], 1)
+
+        cambio_e = pe["cambios"][0]
+        self.assertEqual(cambio_e["id"], quaker_ene_before["id"])
+        self.assertTrue(cambio_e["co2_calculado_respaldo"])
+        self.assertEqual(cambio_e["antes"]["cantidad"], 18500.0)
+        self.assertEqual(cambio_e["despues"]["cantidad"], 20000.0)
+        self.assertEqual(cambio_e["despues"]["co2_sin_emitir_ec"], 70000.0)
+        self.assertAlmostEqual(cambio_e["despues"]["co2_tco2e"], 70.0, places=4)
+        self.assertIn("cantidad", cambio_e["campos_modificados"])
+        self.assertIn("co2_sin_emitir_ec", cambio_e["campos_modificados"])
+
+        # Preview NO debe modificar la BD
+        still_before = next(r for r in storage.get_records("entradas_ambientales", demo=True) if r["id"] == quaker_ene_before["id"])
+        self.assertEqual(still_before["cantidad"], 18500.0)
+
+        # Aplicar cambio aprobado en Entradas
+        res_app_e = self.client.post(
+            "/api/correccion-masiva/aplicar",
+            json={"tipo": "entradas", "demo": True, "registros": [{"id": cambio_e["id"], "despues": cambio_e["despues"]}]},
+        )
+        self.assertEqual(res_app_e.status_code, 200)
+        self.assertEqual(res_app_e.json()["actualizados"], 1)
+
+        after_e = next(r for r in storage.get_records("entradas_ambientales", demo=True) if r["id"] == quaker_ene_before["id"])
+        self.assertEqual(after_e["cantidad"], 20000.0)
+        self.assertEqual(after_e["co2_sin_emitir_ec"], 70000.0)
+        self.assertNotIn("co2_tco2e", after_e)  # Whitelist evita guardar campos auxiliares en BD
+
+        # 2. SALIDAS: Excel corregido con cambio en PZ (4500 -> 5000), 1 idéntica y 1 no encontrada
+        sal_before = storage.get_records("salidas_ambientales", demo=True)
+        q_sal_before = next(r for r in sal_before if r["orden_compra"] == "OC-1001")
+        self.assertEqual(q_sal_before["piezas"], 4500.0)
+
+        wb_s = openpyxl.Workbook()
+        ws_s = wb_s.active
+        ws_s.title = "PROGRAMA_ENTREGAS"
+        for _ in range(8):
+            ws_s.append([None] * 16)
+        hdr_s = [None] * 16
+        hdr_s[4], hdr_s[6], hdr_s[7], hdr_s[11], hdr_s[14] = "FECHA", "CLIENTE", "OC", "ESPECIFICACIÓN", "PZ"
+        ws_s.append(hdr_s)
+
+        s_mod = [None] * 16
+        s_mod[4], s_mod[6], s_mod[7], s_mod[11], s_mod[14] = "2026-01-14", " quaker nau ", "oc-1001", "18 70 1.2 KG", 5000
+        s_same = [None] * 16
+        s_same[4], s_same[6], s_same[7], s_same[11], s_same[14] = "2026-01-22", "Alpura La Venta", "OC-1002", "18 60 1.5", 3800
+        s_miss = [None] * 16
+        s_miss[4], s_miss[6], s_miss[7], s_miss[11], s_miss[14] = "2026-09-01", "Cliente Nuevo", "OC-9999", "18 60 1.5", 100
+        ws_s.append(s_mod)
+        ws_s.append(s_same)
+        ws_s.append(s_miss)
+        buf_s = io.BytesIO()
+        wb_s.save(buf_s)
+
+        res_prev_s = self.client.post(
+            "/api/correccion-masiva/preview",
+            files={"file": ("corregido_sal.xlsx", buf_s.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            data={"tipo": "salidas", "demo": "true"},
+        )
+        self.assertEqual(res_prev_s.status_code, 200)
+        ps = res_prev_s.json()
+        self.assertEqual(ps["resumen"]["analizados"], 3)
+        self.assertEqual(ps["resumen"]["con_cambios"], 1)
+        self.assertEqual(ps["resumen"]["sin_cambios"], 1)
+        self.assertEqual(ps["resumen"]["no_encontrados"], 1)
+
+        cambio_s = ps["cambios"][0]
+        self.assertEqual(cambio_s["id"], q_sal_before["id"])
+        self.assertEqual(cambio_s["antes"]["piezas"], 4500.0)
+        self.assertEqual(cambio_s["despues"]["piezas"], 5000.0)
+        self.assertEqual(cambio_s["despues"]["total_kg"], 6000.0)
+        self.assertAlmostEqual(cambio_s["despues"]["ton_co2_ec"], 4.8, places=4)
+
+        res_app_s = self.client.post(
+            "/api/correccion-masiva/aplicar",
+            json={"tipo": "salidas", "demo": True, "registros": [{"id": cambio_s["id"], "despues": cambio_s["despues"]}]},
+        )
+        self.assertEqual(res_app_s.status_code, 200)
+        self.assertEqual(res_app_s.json()["actualizados"], 1)
+        after_s = next(r for r in storage.get_records("salidas_ambientales", demo=True) if r["id"] == q_sal_before["id"])
+        self.assertEqual(after_s["piezas"], 5000.0)
+        self.assertEqual(after_s["total_kg"], 6000.0)
+
+        # 3. Verificar elementos UI de Corrección Masiva en Home.html
+        with open("Home.html", "r", encoding="utf-8") as f:
+            html = f.read()
+        self.assertIn('id="btn-open-correccion-masiva"', html)
+        self.assertIn('id="modal-correccion-masiva"', html)
+        self.assertIn('/api/correccion-masiva/preview', html)
+        self.assertIn('/api/correccion-masiva/aplicar', html)
+        self.assertIn('id="cm-select-all"', html)
+        self.assertIn('id="btn-cm-confirmar"', html)
+        self.assertIn('Analizar Cambios (Sin guardar aún)', html)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
