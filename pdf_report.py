@@ -262,9 +262,43 @@ def generar_pdf_ejecutivo(
     story.append(filtros_tbl)
     story.append(Spacer(1, 8))
 
-    # 3. BLOQUE A: KPIs DE ENTRADAS
-    ent = dashboard_data.get("entradas", {})
-    story.append(P("BLOQUE A. INDICADORES DE SOSTENIBILIDAD", section_blue))
+    # EVALUACIÓN CONDICIONAL PREVIA (OMITIR BLOQUES Y GRÁFICAS SIN DATOS / TODO EN 0)
+    ent = dashboard_data.get("entradas") or {}
+    sal = dashboard_data.get("salidas") or {}
+    vis = dashboard_data.get("visibilidad_graficas") or {}
+    graficas_data = dashboard_data.get("graficas") or {}
+    charts = chart_images or {}
+
+    ent_cantidad = float(ent.get("cantidad_total") or 0)
+    ent_co2 = float(ent.get("co2_ec") or 0)
+    tiene_entradas = (int(ent.get("registros") or 0) > 0) and (ent_cantidad > 0 or ent_co2 > 0)
+    if "tiene_entradas" in vis:
+        tiene_entradas = bool(vis["tiene_entradas"]) and tiene_entradas
+
+    sal_kg = float(sal.get("total_kg") or 0)
+    sal_ahorro = float(sal.get("ton_co2_sin_emitir") or 0)
+    tiene_salidas = (int(sal.get("registros") or 0) > 0) and (sal_kg > 0 or sal_ahorro > 0)
+    if "tiene_salidas" in vis:
+        tiene_salidas = bool(vis["tiene_salidas"]) and tiene_salidas
+
+    sitios_labels = (graficas_data.get("desempeno_sitios") or {}).get("labels") or []
+    sitios_activos_count = int(vis.get("sitios_activos_count", len(sitios_labels)))
+    mostrar_sitios = bool(vis.get("mostrar_desempeno_sitios", sitios_activos_count >= 2)) and (sitios_activos_count >= 2)
+
+    dist_res = graficas_data.get("distribucion_residuos") or {}
+    res_labels_raw = dist_res.get("labels") or []
+    res_kgs_raw = dist_res.get("cantidades") or []
+    res_co2s_raw = dist_res.get("co2_ec") or []
+    res_items_validos = [
+        (
+            r_name,
+            float(res_kgs_raw[i] if i < len(res_kgs_raw) else 0),
+            float(res_co2s_raw[i] if i < len(res_co2s_raw) else 0),
+        )
+        for i, r_name in enumerate(res_labels_raw)
+        if float(res_kgs_raw[i] if i < len(res_kgs_raw) else 0) > 0
+    ]
+    tiene_residuos = len(res_items_validos) > 0
 
     def _kpi_cell(label: str, value: str, unit: str, accent_color=PT_BLUE):
         return [
@@ -274,147 +308,147 @@ def generar_pdf_ejecutivo(
             P(unit, kpi_unit_style),
         ]
 
-    ent_grid = [
-        [
-            _kpi_cell("CANTIDAD RECUPERADA", _fmt_num(ent.get("cantidad_total", 0), 2), "Kilogramos (kg)", PT_BLUE),
-            _kpi_cell("CO2e SIN EMITIR (EC)", _fmt_num(ent.get("co2_ec", 0), 2), "tCO2e", PT_BLUE),
-            _kpi_cell("ÁRBOLES SIN TALAR", _fmt_num(ent.get("arboles", 0), 2), "Árboles preservados (cono)", PT_GREEN),
-        ],
-        [
-            _kpi_cell("ENERGÍA NO CONSUMIDA", _fmt_num(ent.get("energia_kw", 0), 2), "kW/hr ahorrados", PT_BLUE),
-            _kpi_cell("AGUA NO CONSUMIDA", _fmt_num(ent.get("agua_l", 0), 2), "Litros preservados", PT_BLUE),
-            _kpi_cell("COMBUSTIBLE NO CONSUMIDO", _fmt_num(ent.get("combustible_l", 0), 2), "Litros fósiles evitados", PT_GREEN),
-        ],
-    ]
-    ent_tbl = Table(ent_grid, colWidths=[usable_width / 3.0] * 3)
-    ent_tbl.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, -1), colors.white),
-        ("GRID", (0, 0), (-1, -1), 0.6, PT_BORDER),
-        ("TOPPADDING", (0, 0), (-1, -1), 7),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
-        ("LEFTPADDING", (0, 0), (-1, -1), 8),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-    ]))
-    story.append(ent_tbl)
-    story.append(Spacer(1, 8))
+    # 3. BLOQUE A: INDICADORES DE SOSTENIBILIDAD (ENTRADAS) — SOLO SI tiene_entradas == True
+    if tiene_entradas:
+        story.append(P("BLOQUE A. INDICADORES DE SOSTENIBILIDAD", section_blue))
 
-    # 3.1 PODIO TOP 3 SITIOS CON MÁS AHORRO DE CO2 (BLOQUE A - ENTRADAS)
-    top3_sitios = ent.get("top3_sitios_co2") or []
-    if top3_sitios:
-        top3_rows = [[
-            P("<b>Pos.</b>", kpi_label_style),
-            P("<b>Sitio (Top 3 Ahorro CO2e — Entradas)</b>", kpi_label_style),
-            P("<b>CO2e Sin Emitir (EC)</b>", kpi_label_style),
-            P("<b>Cantidad (kg)</b>", kpi_label_style),
-            P("<b>% vs #1</b>", kpi_label_style),
-        ]]
-        for item in top3_sitios:
-            pos = item.get("posicion", "-")
-            top3_rows.append([
-                P(f"<b>#{pos}</b>", subtitle_style),
-                P(f"<b>{clean_pdf_text(item.get('sitio', ''))}</b>", subtitle_style),
-                P(f"<b>{_fmt_num(item.get('co2_ec', 0), 2)} tCO2e</b>", subtitle_style),
-                P(f"{_fmt_num(item.get('cantidad', 0), 2)} kg", subtitle_style),
-                P(f"{_fmt_num(item.get('porcentaje_vs_top1', 0), 1)}%", subtitle_style),
-            ])
-        top3_tbl = Table(
-            top3_rows,
-            colWidths=[
-                usable_width * 0.09,
-                usable_width * 0.39,
-                usable_width * 0.22,
-                usable_width * 0.18,
-                usable_width * 0.12,
+        ent_grid = [
+            [
+                _kpi_cell("CANTIDAD RECUPERADA", _fmt_num(ent_cantidad, 2), "Kilogramos (kg)", PT_BLUE),
+                _kpi_cell("CO2e SIN EMITIR (EC)", _fmt_num(ent_co2, 2), "tCO2e", PT_BLUE),
+                _kpi_cell("ÁRBOLES SIN TALAR", _fmt_num(ent.get("arboles", 0), 2), "Árboles preservados (cono)", PT_GREEN),
             ],
-        )
-        top3_tbl.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), PT_BLUE_LIGHT),
-            ("BACKGROUND", (0, 1), (-1, 1), PT_GREEN_LIGHT),
-            ("BACKGROUND", (0, 2), (-1, -1), colors.white),
-            ("GRID", (0, 0), (-1, -1), 0.5, PT_BORDER),
-            ("TOPPADDING", (0, 0), (-1, -1), 5),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-            ("LEFTPADDING", (0, 0), (-1, -1), 6),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ]))
-        story.append(KeepTogether([
-            P("Top 3 Sitios con Mayor Ahorro de CO2e (Bloque A • Entradas)", ref_title_style),
-            top3_tbl,
-            Spacer(1, 8),
-        ]))
-
-    # 3.2 GRÁFICA DE LÍNEA DE TENDENCIA MENSUAL DE ENTRADAS (BLOQUE A)
-    charts = chart_images or {}
-    rendered_any_chart = False
-    img_ent_linea = _decode_base64_image(
-        charts.get("chart_entradas_linea", ""),
-        max_width=usable_width - 0.2 * inch,
-        max_height=2.25 * inch,
-    )
-    if img_ent_linea:
-        rendered_any_chart = True
-        story.append(KeepTogether([
-            P("Tendencia Mensual de CO2e Sin Emitir — Entradas (Ene – Dic)", ref_title_style),
-            img_ent_linea,
-            Spacer(1, 8),
-        ]))
-
-    # 4. BLOQUE B: KPIs DE SALIDAS
-    sal = dashboard_data.get("salidas", {})
-    story.append(P("BLOQUE B • DASHBOARD DE SALIDAS (Programa de Entregas — Economía Circular)", section_green))
-
-    sal_grid = [
-        [
-            _kpi_cell("CO2e CON ECONOMÍA CIRCULAR (CO2EC)", _fmt_num(sal.get("ton_co2_ec", 0), 3), "Toneladas CO2e (0.8 kg/kg)", PT_BLUE),
-            _kpi_cell("CO2e SIN ECONOMÍA CIRCULAR (CO2sEC)", _fmt_num(sal.get("ton_co2_sec", 0), 3), "Toneladas CO2e (1.997 kg/kg)", colors.HexColor("#64748B")),
-            _kpi_cell("CO2e SIN EMITIR (AHORRO NETO)", _fmt_num(sal.get("ton_co2_sin_emitir", 0), 3), "Toneladas CO2e evitadas", PT_GREEN),
+            [
+                _kpi_cell("ENERGÍA NO CONSUMIDA", _fmt_num(ent.get("energia_kw", 0), 2), "kW/hr ahorrados", PT_BLUE),
+                _kpi_cell("AGUA NO CONSUMIDA", _fmt_num(ent.get("agua_l", 0), 2), "Litros preservados", PT_BLUE),
+                _kpi_cell("COMBUSTIBLE NO CONSUMIDO", _fmt_num(ent.get("combustible_l", 0), 2), "Litros fósiles evitados", PT_GREEN),
+            ],
         ]
-    ]
-    sal_tbl = Table(sal_grid, colWidths=[usable_width / 3.0] * 3)
-    sal_tbl.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (1, 0), colors.white),
-        ("BACKGROUND", (2, 0), (2, 0), PT_GREEN_LIGHT),
-        ("GRID", (0, 0), (-1, -1), 0.6, PT_BORDER),
-        ("TOPPADDING", (0, 0), (-1, -1), 8),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
-        ("LEFTPADDING", (0, 0), (-1, -1), 8),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-    ]))
-    story.append(sal_tbl)
+        ent_tbl = Table(ent_grid, colWidths=[usable_width / 3.0] * 3)
+        ent_tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), colors.white),
+            ("GRID", (0, 0), (-1, -1), 0.6, PT_BORDER),
+            ("TOPPADDING", (0, 0), (-1, -1), 7),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+            ("LEFTPADDING", (0, 0), (-1, -1), 8),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ]))
+        story.append(ent_tbl)
+        story.append(Spacer(1, 8))
 
-    sal_vol_text = (
-        f"<b>Volumen de Salidas Entregado:</b> {_fmt_num(sal.get('total_kg', 0), 2)} kg  •  "
-        f"{_fmt_num(sal.get('total_piezas', 0), 0)} piezas  •  "
-        f"{sal.get('registros', 0)} entregas válidas registradas."
-    )
-    story.append(Spacer(1, 4))
-    story.append(P(sal_vol_text, subtitle_style))
-    story.append(Spacer(1, 8))
+        # 3.1 PODIO TOP 3 SITIOS CON MÁS AHORRO DE CO2 (BLOQUE A - ENTRADAS)
+        top3_sitios = [
+            item for item in (ent.get("top3_sitios_co2") or [])
+            if float(item.get("co2_ec") or 0) > 0
+        ]
+        if top3_sitios:
+            top3_rows = [[
+                P("<b>Pos.</b>", kpi_label_style),
+                P("<b>Sitio (Top 3 Ahorro CO2e — Entradas)</b>", kpi_label_style),
+                P("<b>CO2e Sin Emitir (EC)</b>", kpi_label_style),
+                P("<b>Cantidad (kg)</b>", kpi_label_style),
+                P("<b>% vs #1</b>", kpi_label_style),
+            ]]
+            for item in top3_sitios:
+                pos = item.get("posicion", "-")
+                top3_rows.append([
+                    P(f"<b>#{pos}</b>", subtitle_style),
+                    P(f"<b>{clean_pdf_text(item.get('sitio', ''))}</b>", subtitle_style),
+                    P(f"<b>{_fmt_num(item.get('co2_ec', 0), 2)} tCO2e</b>", subtitle_style),
+                    P(f"{_fmt_num(item.get('cantidad', 0), 2)} kg", subtitle_style),
+                    P(f"{_fmt_num(item.get('porcentaje_vs_top1', 0), 1)}%", subtitle_style),
+                ])
+            top3_tbl = Table(
+                top3_rows,
+                colWidths=[
+                    usable_width * 0.09,
+                    usable_width * 0.39,
+                    usable_width * 0.22,
+                    usable_width * 0.18,
+                    usable_width * 0.12,
+                ],
+            )
+            top3_tbl.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), PT_BLUE_LIGHT),
+                ("BACKGROUND", (0, 1), (-1, 1), PT_GREEN_LIGHT),
+                ("BACKGROUND", (0, 2), (-1, -1), colors.white),
+                ("GRID", (0, 0), (-1, -1), 0.5, PT_BORDER),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ]))
+            story.append(KeepTogether([
+                P("Top 3 Sitios con Mayor Ahorro de CO2e (Bloque A • Entradas)", ref_title_style),
+                top3_tbl,
+                Spacer(1, 8),
+            ]))
 
-    # 5. GRÁFICAS RENDERIZADAS (CON VISIBILIDAD CONDICIONAL Y TABLA DE RESIDUOS EN KG)
-    vis = dashboard_data.get("visibilidad_graficas") or {}
-    graficas_data = dashboard_data.get("graficas") or {}
-    sitios_labels = (graficas_data.get("desempeno_sitios") or {}).get("labels") or []
-    mostrar_sitios = vis.get("mostrar_desempeno_sitios", len(sitios_labels) >= 2)
-    mostrar_comparativa_salidas = vis.get(
-        "mostrar_comparativa_salidas",
-        int(sal.get("registros") or 0) > 0,
-    )
+        # 3.2 GRÁFICA DE LÍNEA DE TENDENCIA MENSUAL DE ENTRADAS (BLOQUE A)
+        img_ent_linea = _decode_base64_image(
+            charts.get("chart_entradas_linea", ""),
+            max_width=usable_width - 0.2 * inch,
+            max_height=2.25 * inch,
+        )
+        if img_ent_linea:
+            story.append(KeepTogether([
+                P("Tendencia Mensual de CO2e Sin Emitir — Entradas (Ene – Dic)", ref_title_style),
+                img_ent_linea,
+                Spacer(1, 8),
+            ]))
 
+    # 4. BLOQUE B: KPIs DE SALIDAS — SOLO SI tiene_salidas == True
+    if tiene_salidas:
+        story.append(P("BLOQUE B • DASHBOARD DE SALIDAS (Programa de Entregas — Economía Circular)", section_green))
+
+        sal_grid = [
+            [
+                _kpi_cell("CO2e CON ECONOMÍA CIRCULAR (CO2EC)", _fmt_num(sal.get("ton_co2_ec", 0), 3), "Toneladas CO2e (0.8 kg/kg)", PT_BLUE),
+                _kpi_cell("CO2e SIN ECONOMÍA CIRCULAR (CO2sEC)", _fmt_num(sal.get("ton_co2_sec", 0), 3), "Toneladas CO2e (1.997 kg/kg)", colors.HexColor("#64748B")),
+                _kpi_cell("CO2e SIN EMITIR (AHORRO NETO)", _fmt_num(sal_ahorro, 3), "Toneladas CO2e evitadas", PT_GREEN),
+            ]
+        ]
+        sal_tbl = Table(sal_grid, colWidths=[usable_width / 3.0] * 3)
+        sal_tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (1, 0), colors.white),
+            ("BACKGROUND", (2, 0), (2, 0), PT_GREEN_LIGHT),
+            ("GRID", (0, 0), (-1, -1), 0.6, PT_BORDER),
+            ("TOPPADDING", (0, 0), (-1, -1), 8),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+            ("LEFTPADDING", (0, 0), (-1, -1), 8),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ]))
+        story.append(sal_tbl)
+
+        sal_vol_text = (
+            f"<b>Volumen de Salidas Entregado:</b> {_fmt_num(sal_kg, 2)} kg  •  "
+            f"{_fmt_num(sal.get('total_piezas', 0), 0)} piezas  •  "
+            f"{sal.get('registros', 0)} entregas válidas registradas."
+        )
+        story.append(Spacer(1, 4))
+        story.append(P(sal_vol_text, subtitle_style))
+        story.append(Spacer(1, 8))
+
+    if not tiene_entradas and not tiene_salidas:
+        story.append(P("<i>No se encontraron registros con datos mayores a cero para los filtros aplicados.</i>", subtitle_style))
+        story.append(Spacer(1, 8))
+
+    # 5. GRÁFICAS RENDERIZADAS (SOLO LAS QUE TIENEN DATOS REALES)
     chart_specs = []
     if mostrar_sitios:
         chart_specs.append(("chart_sitios", "Desempeño Ambiental por Sitio / Cliente (tCO2e)"))
-    if mostrar_comparativa_salidas:
+    if tiene_salidas:
         chart_specs.append(
             (
                 "chart_comparativa_salidas",
                 "Comparativa de Emisiones en Salidas: Sin Economía Circular vs. Con Economía Circular (tCO2e)",
             )
         )
-    chart_specs.append(("chart_residuos", "Distribución por Tipo de Residuo (kg)"))
+    if tiene_residuos:
+        chart_specs.append(("chart_residuos", "Distribución por Tipo de Residuo (kg)"))
     chart_specs.append(("chart_ia", "Gráfico Analítico Generado con IA"))
 
     chart_num = 1
@@ -424,7 +458,6 @@ def generar_pdf_ejecutivo(
             continue
         rl_img = _decode_base64_image(img_data, max_width=usable_width - 0.2 * inch, max_height=2.45 * inch)
         if rl_img:
-            rendered_any_chart = True
             block = [
                 P(f"{chart_num}. {titulo}", ref_title_style),
                 rl_img,
@@ -433,22 +466,17 @@ def generar_pdf_ejecutivo(
             story.append(KeepTogether(block))
             chart_num += 1
 
-    # Resumen tabular en kilogramos (kg) de Distribución por Tipo de Residuo
-    dist_res = graficas_data.get("distribucion_residuos") or {}
-    res_labels = dist_res.get("labels") or []
-    res_kgs = dist_res.get("cantidades") or []
-    res_co2s = dist_res.get("co2_ec") or []
-    res_total_kg = sum(float(x or 0) for x in res_kgs)
-    if res_labels:
+    # Resumen tabular en kilogramos (kg) de Distribución por Tipo de Residuo — SOLO SI tiene_residuos == True
+    if tiene_residuos:
+        res_total_kg = sum(kg_v for _, kg_v, _ in res_items_validos)
+        res_total_co2 = sum(co2_v for _, _, co2_v in res_items_validos)
         res_rows = [[
             P("<b>Tipo de Residuo</b>", kpi_label_style),
             P("<b>Cantidad Recuperada (kg)</b>", kpi_label_style),
             P("<b>% Participación</b>", kpi_label_style),
             P("<b>CO2e Sin Emitir (tCO2e)</b>", kpi_label_style),
         ]]
-        for idx, r_name in enumerate(res_labels):
-            kg_v = float(res_kgs[idx] if idx < len(res_kgs) else 0)
-            co2_v = float(res_co2s[idx] if idx < len(res_co2s) else 0)
+        for r_name, kg_v, co2_v in res_items_validos:
             pct_v = (kg_v / res_total_kg * 100.0) if res_total_kg > 0 else 0.0
             res_rows.append([
                 P(f"<b>{r_name}</b>", subtitle_style),
@@ -460,7 +488,7 @@ def generar_pdf_ejecutivo(
             P("<b>TOTAL</b>", subtitle_style),
             P(f"<b>{_fmt_num(res_total_kg, 2)} kg</b>", subtitle_style),
             P("<b>100.0%</b>", subtitle_style),
-            P(f"<b>{_fmt_num(sum(float(x or 0) for x in res_co2s), 3)} tCO2e</b>", subtitle_style),
+            P(f"<b>{_fmt_num(res_total_co2, 3)} tCO2e</b>", subtitle_style),
         ])
         res_tbl = Table(
             res_rows,
@@ -486,10 +514,6 @@ def generar_pdf_ejecutivo(
             res_tbl,
             Spacer(1, 8),
         ]))
-
-    if not rendered_any_chart:
-        story.append(P("<i>Gráficas analíticas: consulte la plataforma interactiva para visualización dinámica.</i>", subtitle_style))
-        story.append(Spacer(1, 8))
 
     # 6. SECCIÓN DE METODOLOGÍA Y REFERENCIA CIENTÍFICA
     story.append(Spacer(1, 6))

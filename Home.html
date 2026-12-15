@@ -394,7 +394,7 @@
           </div>
 
           <!-- 3. BLOQUE A: DASHBOARD DE ENTRADAS -->
-          <div class="bg-white/95 border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-sm relative overflow-hidden">
+          <div id="bloque-a-entradas" class="bg-white/95 border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-sm relative overflow-hidden">
             <div class="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-pt-blue to-sky-400"></div>
             <div class="flex flex-wrap items-center justify-between gap-2 mb-5">
               <div class="flex items-center gap-2.5">
@@ -509,7 +509,7 @@
           </div>
 
           <!-- 4. BLOQUE B: DASHBOARD DE SALIDAS -->
-          <div class="bg-white/95 border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-sm relative overflow-hidden">
+          <div id="bloque-b-salidas" class="bg-white/95 border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-sm relative overflow-hidden">
             <div class="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-pt-green to-emerald-500"></div>
             <div class="flex flex-wrap items-center justify-between gap-2 mb-5">
               <div class="flex items-center gap-2.5">
@@ -1487,22 +1487,42 @@
         document.getElementById('sal-vol-badge').textContent = `${fmt(sal.total_kg, 2)} kg • ${fmt(sal.total_piezas, 0)} pz`;
         document.getElementById('sal-count-badge').textContent = `${sal.registros || 0} entregas`;
 
-        // Renderizar Podio Top 3 y Gráfica de Línea en Bloque A (Entradas)
-        renderTop3SitiosCO2(ent.top3_sitios_co2 || []);
-        renderChartEntradasLinea(data.graficas.tendencia_mensual_entradas || { labels: [], labels_cortos: [], co2_ec: [], cantidad: [] });
-
-        // Visibilidad condicional de gráficas comparativas
+        // Visibilidad condicional de bloques y gráficas según datos activos
         const vis = data.visibilidad_graficas || {};
+        const tieneEntradas = Boolean(vis.tiene_entradas);
+        const tieneSalidas = Boolean(vis.tiene_salidas);
+        const hasAnyData = tieneEntradas || tieneSalidas;
         const showSitios = Boolean(vis.mostrar_desempeno_sitios);
         const showSalidasComp = Boolean(vis.mostrar_comparativa_salidas);
+        const showResiduos = Boolean(vis.mostrar_distribucion_residuos);
+
+        const bloqueA = document.getElementById('bloque-a-entradas');
+        const bloqueB = document.getElementById('bloque-b-salidas');
+        if (bloqueA) bloqueA.classList.toggle('hidden', hasAnyData && !tieneEntradas);
+        if (bloqueB) bloqueB.classList.toggle('hidden', hasAnyData && !tieneSalidas);
+
+        // Renderizar Podio Top 3 y Gráfica de Línea en Bloque A (Entradas)
+        renderTop3SitiosCO2(ent.top3_sitios_co2 || []);
+        if (tieneEntradas || !hasAnyData) {
+          renderChartEntradasLinea(data.graficas.tendencia_mensual_entradas || { labels: [], labels_cortos: [], co2_ec: [], cantidad: [] });
+        } else if (charts.entradasLinea) {
+          charts.entradasLinea.destroy();
+          charts.entradasLinea = null;
+        }
 
         const cardSitios = document.getElementById('card-chart-sitios');
         const cardSalidasComp = document.getElementById('card-chart-salidas-comp');
         const cardResiduos = document.getElementById('card-chart-residuos');
 
         if (cardSitios) cardSitios.classList.toggle('hidden', !showSitios);
-        if (cardSalidasComp) cardSalidasComp.classList.toggle('hidden', !showSalidasComp);
-        if (cardResiduos) cardResiduos.classList.toggle('lg:col-span-2', !showSalidasComp);
+        if (cardSalidasComp) {
+          cardSalidasComp.classList.toggle('hidden', !showSalidasComp);
+          cardSalidasComp.classList.toggle('lg:col-span-2', showSalidasComp && !showResiduos);
+        }
+        if (cardResiduos) {
+          cardResiduos.classList.toggle('hidden', !showResiduos);
+          cardResiduos.classList.toggle('lg:col-span-2', showResiduos && !showSalidasComp);
+        }
 
         if (showSitios) {
           renderChartSitios(data.graficas.desempeno_sitios);
@@ -1518,7 +1538,12 @@
           charts.salidasComp = null;
         }
 
-        renderChartResiduos(data.graficas.distribucion_residuos);
+        if (showResiduos) {
+          renderChartResiduos(data.graficas.distribucion_residuos);
+        } else if (charts.residuos) {
+          charts.residuos.destroy();
+          charts.residuos = null;
+        }
       } catch (err) {
         console.error('Error cargando dashboard:', err);
       }
@@ -2013,10 +2038,10 @@
       const f = getActiveFilters();
       const vis = lastDashboardData?.visibilidad_graficas || {};
       const chartImages = {};
-      if (charts.entradasLinea) chartImages.chart_entradas_linea = charts.entradasLinea.toBase64Image('image/png', 1.0);
+      if (vis.tiene_entradas && charts.entradasLinea) chartImages.chart_entradas_linea = charts.entradasLinea.toBase64Image('image/png', 1.0);
       if (vis.mostrar_desempeno_sitios && charts.sitios) chartImages.chart_sitios = charts.sitios.toBase64Image('image/png', 1.0);
       if (vis.mostrar_comparativa_salidas && charts.salidasComp) chartImages.chart_comparativa_salidas = charts.salidasComp.toBase64Image('image/png', 1.0);
-      if (charts.residuos) chartImages.chart_residuos = charts.residuos.toBase64Image('image/png', 1.0);
+      if (vis.mostrar_distribucion_residuos && charts.residuos) chartImages.chart_residuos = charts.residuos.toBase64Image('image/png', 1.0);
       if (charts.ia) chartImages.chart_ia = charts.ia.toBase64Image('image/png', 1.0);
 
       try {
@@ -2285,13 +2310,20 @@
         const vis = data.visibilidad_graficas || {};
         const showSitios = Boolean(vis.mostrar_desempeno_sitios);
         const showSalidasComp = Boolean(vis.mostrar_comparativa_salidas);
+        const showResiduos = Boolean(vis.mostrar_distribucion_residuos);
 
         const pCardSitios = document.getElementById('pres-card-sitios');
         const pCardSalidasComp = document.getElementById('pres-card-salidas-comp');
         const pCardResiduos = document.getElementById('pres-card-residuos');
         if (pCardSitios) pCardSitios.classList.toggle('hidden', !showSitios);
-        if (pCardSalidasComp) pCardSalidasComp.classList.toggle('hidden', !showSalidasComp);
-        if (pCardResiduos) pCardResiduos.classList.toggle('lg:col-span-2', !showSalidasComp);
+        if (pCardSalidasComp) {
+          pCardSalidasComp.classList.toggle('hidden', !showSalidasComp);
+          pCardSalidasComp.classList.toggle('lg:col-span-2', showSalidasComp && !showResiduos);
+        }
+        if (pCardResiduos) {
+          pCardResiduos.classList.toggle('hidden', !showResiduos);
+          pCardResiduos.classList.toggle('lg:col-span-2', showResiduos && !showSalidasComp);
+        }
 
         // 1. Sitios (solo si >= 2 sitios)
         const ctxS = document.getElementById('presChartSitios');
@@ -2351,10 +2383,10 @@
             }
           });
         }
-        // 3. Residuos (kg)
+        // 3. Residuos (kg) (solo si existen residuos con kg > 0)
         const ctxR = document.getElementById('presChartResiduos');
-        if (ctxR) {
-          if (presCharts.residuos) presCharts.residuos.destroy();
+        if (presCharts.residuos) { presCharts.residuos.destroy(); presCharts.residuos = null; }
+        if (showResiduos && ctxR) {
           const gr = g.distribucion_residuos || { labels: [], cantidades: [] };
           const palette = ['#0088D6', '#78BE20', '#0EA5E9', '#10B981', '#F59E0B', '#6366F1', '#14B8A6', '#EC4899'];
           const hasR = gr.labels && gr.labels.length > 0;

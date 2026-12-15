@@ -774,11 +774,23 @@ def build_dashboard_payload(
         "unidad": "kg",
     }
 
-    # Visibilidad condicional de gráficas
-    tiene_entradas = len(ent_f) > 0
-    tiene_salidas = len(sal_f) > 0
+    # Visibilidad condicional estricta de bloques y gráficas (nunca mostrar bloques/gráficas en 0)
+    tiene_entradas = (len(ent_f) > 0) and (
+        kpi_ent["cantidad_total"] > 0 or kpi_ent["co2_ec"] > 0
+    )
+    tiene_salidas = (len(sal_f) > 0) and (
+        kpi_sal["total_kg"] > 0 or kpi_sal["ton_co2_sin_emitir"] > 0
+    )
+    sitios_con_datos = [
+        k for k, v in sitio_agg.items()
+        if (v["co2_entradas"] + v["co2_salidas"] + v["kg_entradas"] + v["kg_salidas"]) > 0
+    ]
+    sitios_activos_count = len(sitios_con_datos)
+    tiene_residuos = any(float(kg or 0) > 0 for kg in grafica_residuos["cantidades"])
+
     mostrar_comparativa_salidas = tiene_salidas
-    mostrar_desempeno_sitios = (len(sitios_seleccionados) != 1) and (len(sitio_agg) >= 2)
+    mostrar_desempeno_sitios = (len(sitios_seleccionados) != 1) and (sitios_activos_count >= 2)
+    mostrar_distribucion_residuos = tiene_residuos
 
     return {
         "demo": demo,
@@ -792,12 +804,16 @@ def build_dashboard_payload(
             "residuos": sorted(residuos_set),
         },
         "visibilidad_graficas": {
+            "mostrar_bloque_a": tiene_entradas,
+            "mostrar_bloque_b": tiene_salidas,
             "mostrar_desempeno_sitios": mostrar_desempeno_sitios,
             "mostrar_comparativa_salidas": mostrar_comparativa_salidas,
-            "sitios_activos_count": len(sitio_agg),
+            "mostrar_distribucion_residuos": mostrar_distribucion_residuos,
+            "sitios_activos_count": sitios_activos_count,
             "sitios_seleccionados": sitios_seleccionados,
             "tiene_entradas": tiene_entradas,
             "tiene_salidas": tiene_salidas,
+            "tiene_residuos": tiene_residuos,
         },
         "graficas": {
             "desempeno_sitios": grafica_sitios,

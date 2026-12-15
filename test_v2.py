@@ -674,6 +674,172 @@ class TestPlasticTradeV2(unittest.TestCase):
         self.assertNotIn("presChartMensual", html)
         self.assertNotIn("Evolución Mensual (Entradas vs. Salidas)", html)
 
+    def test_13_pdf_omite_bloques_y_graficas_vacias(self):
+        """Verifica que el PDF (y la API) omitan completamente bloques, podios y gráficas sin datos (0 o vacíos)."""
+        import base64
+        import re
+        import zlib
+
+        def extract_pdf_text(pdf_bytes: bytes) -> str:
+            chunks = []
+            for m in re.finditer(rb"stream[\r\n]+(.*?)endstream", pdf_bytes, re.DOTALL):
+                raw = m.group(1).strip()
+                dec_bytes = raw
+                if dec_bytes.endswith(b"~>"):
+                    try:
+                        dec_bytes = base64.a85decode(dec_bytes, adobe=True)
+                    except Exception:
+                        pass
+                try:
+                    dec_bytes = zlib.decompress(dec_bytes)
+                except Exception:
+                    pass
+                chunks.append(dec_bytes.decode("latin-1", errors="ignore"))
+            return "\n".join(chunks)
+
+        png_1x1 = (
+            "data:image/png;base64,"
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC"
+        )
+        all_charts = {
+            "chart_entradas_linea": png_1x1,
+            "chart_sitios": png_1x1,
+            "chart_comparativa_salidas": png_1x1,
+            "chart_residuos": png_1x1,
+        }
+
+        # CASO 1: Solo Entradas (1 único sitio, 0 Salidas)
+        wb_ent = openpyxl.Workbook()
+        ws_e = wb_ent.active
+        ws_e.title = "Hoja1"
+        h_e = [""] * 23
+        h_e[0], h_e[1], h_e[2], h_e[3], h_e[4], h_e[11] = (
+            "Sitio", "Año", "Residuo", "Mes", "Cantidad", "co2 sin emitir por EC"
+        )
+        ws_e.append(h_e)
+        r_e = [None] * 23
+        r_e[0], r_e[1], r_e[2], r_e[3], r_e[4], r_e[11] = "Quaker Nau", 2026, "Playo", "Enero", 2500.0, 8750.0
+        ws_e.append(r_e)
+        buf_e = io.BytesIO()
+        wb_ent.save(buf_e)
+
+        self.assertEqual(
+            self.client.post(
+                "/api/upload/entradas",
+                files={"file": ("solo_ent.xlsx", buf_e.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+                data={"demo": "true"},
+            ).status_code,
+            200,
+        )
+        dash1 = self.client.get("/api/dashboard?demo=true").json()
+        vis1 = dash1["visibilidad_graficas"]
+        self.assertTrue(vis1["tiene_entradas"])
+        self.assertFalse(vis1["tiene_salidas"])
+        self.assertEqual(vis1["sitios_activos_count"], 1)
+        self.assertFalse(vis1["mostrar_desempeno_sitios"])
+        self.assertTrue(vis1["tiene_residuos"])
+
+        pdf1 = self.client.post("/api/reporte/pdf", json={"demo": True, "charts": all_charts})
+        self.assertEqual(pdf1.status_code, 200)
+        txt1 = extract_pdf_text(pdf1.content)
+        self.assertIn("REPORTE DE SOSTENIBILIDAD", txt1)
+        self.assertIn("BLOQUE A. INDICADORES DE SOSTENIBILIDAD", txt1)
+        self.assertIn("Tendencia Mensual de CO2e Sin Emitir", txt1)
+        self.assertIn("Tipo de Residuo", txt1)
+        self.assertIn("RSC Sustainability, 2025, 3, 3166", txt1)
+        # Bloque B, Comparativa Salidas y Desempeño por Sitio (solo 1 sitio) deben quedar omitidos
+        self.assertNotIn("BLOQUE B", txt1)
+        self.assertNotIn("Comparativa de Emisiones en Salidas", txt1)
+        self.assertNotIn("Ambiental por Sitio / Cliente", txt1)
+
+        # CASO 2: Solo Salidas (2 clientes, 0 Entradas, 0 Residuos)
+        storage.clear_demo()
+        wb_sal = openpyxl.Workbook()
+        ws_s = wb_sal.active
+        ws_s.title = "PROGRAMA_ENTREGAS"
+        for _ in range(8):
+            ws_s.append([None] * 16)
+        hdr_s = [None] * 16
+        hdr_s[4], hdr_s[6], hdr_s[7], hdr_s[11], hdr_s[14] = "FECHA", "CLIENTE", "OC", "ESPECIFICACIÓN", "PZ"
+        ws_s.append(hdr_s)
+        s1 = [None] * 16
+        s1[4], s1[6], s1[7], s1[11], s1[14] = "2026-01-15", "Cliente Uno", "OC-1", "18 60 1.5", 100
+        s2 = [None] * 16
+        s2[4], s2[6], s2[7], s2[11], s2[14] = "2026-02-20", "Cliente Dos", "OC-2", "18 70 1.2 KG", 200
+        ws_s.append(s1)
+        ws_s.append(s2)
+        buf_s = io.BytesIO()
+        wb_sal.save(buf_s)
+
+        self.assertEqual(
+            self.client.post(
+                "/api/upload/salidas",
+                files={"file": ("solo_sal.xlsx", buf_s.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+                data={"demo": "true"},
+            ).status_code,
+            200,
+        )
+        dash2 = self.client.get("/api/dashboard?demo=true").json()
+        vis2 = dash2["visibilidad_graficas"]
+        self.assertFalse(vis2["tiene_entradas"])
+        self.assertTrue(vis2["tiene_salidas"])
+        self.assertEqual(vis2["sitios_activos_count"], 2)
+        self.assertTrue(vis2["mostrar_desempeno_sitios"])
+        self.assertFalse(vis2["tiene_residuos"])
+
+        pdf2 = self.client.post("/api/reporte/pdf", json={"demo": True, "charts": all_charts})
+        self.assertEqual(pdf2.status_code, 200)
+        txt2 = extract_pdf_text(pdf2.content)
+        self.assertIn("REPORTE DE SOSTENIBILIDAD", txt2)
+        self.assertIn("BLOQUE B", txt2)
+        self.assertIn("Comparativa de Emisiones en Salidas", txt2)
+        self.assertIn("Ambiental por Sitio / Cliente", txt2)
+        self.assertIn("RSC Sustainability, 2025, 3, 3166", txt2)
+        # Bloque A, Podio Top 3, Tendencia Mensual Entradas y Residuos deben quedar omitidos
+        self.assertNotIn("BLOQUE A", txt2)
+        self.assertNotIn("Top 3 Sitios", txt2)
+        self.assertNotIn("Tendencia Mensual de CO2e Sin Emitir", txt2)
+        self.assertNotIn("Tipo de Residuo", txt2)
+
+        # CASO 3: Valores en cero (0.00) tratados como sin datos
+        storage.clear_demo()
+        wb_zero = openpyxl.Workbook()
+        ws_z = wb_zero.active
+        ws_z.title = "Hoja1"
+        ws_z.append(h_e)
+        r_z = [None] * 23
+        r_z[0], r_z[1], r_z[2], r_z[3], r_z[4], r_z[11] = "Sitio Cero", 2026, "Playo", "Enero", 0.0, 0.0
+        ws_z.append(r_z)
+        buf_z = io.BytesIO()
+        wb_zero.save(buf_z)
+        self.client.post(
+            "/api/upload/entradas",
+            files={"file": ("ceros.xlsx", buf_z.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            data={"demo": "true"},
+        )
+        dash3 = self.client.get("/api/dashboard?demo=true").json()
+        vis3 = dash3["visibilidad_graficas"]
+        self.assertFalse(vis3["tiene_entradas"])
+        self.assertFalse(vis3["tiene_salidas"])
+        self.assertFalse(vis3["tiene_residuos"])
+        self.assertFalse(vis3["mostrar_desempeno_sitios"])
+
+        pdf3 = self.client.post("/api/reporte/pdf", json={"demo": True, "charts": all_charts})
+        self.assertEqual(pdf3.status_code, 200)
+        txt3 = extract_pdf_text(pdf3.content)
+        self.assertIn("REPORTE DE SOSTENIBILIDAD", txt3)
+        self.assertIn("RSC Sustainability, 2025, 3, 3166", txt3)
+        self.assertNotIn("BLOQUE A", txt3)
+        self.assertNotIn("BLOQUE B", txt3)
+        self.assertNotIn("Top 3 Sitios", txt3)
+        self.assertNotIn("Tipo de Residuo", txt3)
+
+        # Verificar IDs condicionales en Home.html
+        with open("Home.html", "r", encoding="utf-8") as f:
+            html = f.read()
+        self.assertIn('id="bloque-a-entradas"', html)
+        self.assertIn('id="bloque-b-salidas"', html)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
