@@ -969,25 +969,40 @@ class TestPlasticTradeV2(unittest.TestCase):
         self.assertEqual(cambio_s["despues"]["total_kg"], 6000.0)
         self.assertAlmostEqual(cambio_s["despues"]["ton_co2_ec"], 4.8, places=4)
 
+        # Aplicar cambio aprobado en Salidas usando formato plano {id, ...campos} + clave auxiliar ignorada
+        flat_payload = {"id": cambio_s["id"], **cambio_s["despues"], "campo_auxiliar_ignorado": "test"}
         res_app_s = self.client.post(
             "/api/correccion-masiva/aplicar",
-            json={"tipo": "salidas", "demo": True, "registros": [{"id": cambio_s["id"], "despues": cambio_s["despues"]}]},
+            json={"tipo": "salidas", "demo": True, "registros": [flat_payload]},
         )
         self.assertEqual(res_app_s.status_code, 200)
         self.assertEqual(res_app_s.json()["actualizados"], 1)
+        self.assertIn("actualizado", res_app_s.json()["mensaje"])
         after_s = next(r for r in storage.get_records("salidas_ambientales", demo=True) if r["id"] == q_sal_before["id"])
         self.assertEqual(after_s["piezas"], 5000.0)
         self.assertEqual(after_s["total_kg"], 6000.0)
+        self.assertNotIn("campo_auxiliar_ignorado", after_s)
+
+        # Error explícito si el ID no existe (0 actualizados -> HTTP 400 con detail visible)
+        res_err = self.client.post(
+            "/api/correccion-masiva/aplicar",
+            json={"tipo": "entradas", "demo": True, "registros": [{"id": 999999, "cantidad": 123.0}]},
+        )
+        self.assertEqual(res_err.status_code, 400)
+        self.assertIn("detail", res_err.json())
 
         # 3. Verificar elementos UI de Corrección Masiva en Home.html
         with open("Home.html", "r", encoding="utf-8") as f:
             html = f.read()
         self.assertIn('id="btn-open-correccion-masiva"', html)
         self.assertIn('id="modal-correccion-masiva"', html)
+        self.assertIn('id="cm-error-banner"', html)
         self.assertIn('/api/correccion-masiva/preview', html)
         self.assertIn('/api/correccion-masiva/aplicar', html)
         self.assertIn('id="cm-select-all"', html)
         self.assertIn('id="btn-cm-confirmar"', html)
+        self.assertIn("removeAttribute('disabled')", html)
+        self.assertIn('Guardando...', html)
         self.assertIn('Analizar Cambios (Sin guardar aún)', html)
 
 

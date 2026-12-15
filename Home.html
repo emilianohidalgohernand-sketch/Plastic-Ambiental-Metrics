@@ -1147,6 +1147,16 @@
       <!-- CUERPO SCROLLEABLE -->
       <div class="flex-1 overflow-y-auto p-6 space-y-6">
 
+        <!-- BANNER DE ERROR VISIBLE DENTRO DEL MODAL -->
+        <div id="cm-error-banner" class="hidden px-4 py-3 rounded-2xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-semibold flex items-start gap-2.5">
+          <i data-lucide="alert-circle" class="w-4 h-4 text-rose-600 shrink-0 mt-0.5"></i>
+          <div class="flex-1 min-w-0">
+            <div class="font-extrabold text-rose-900">Error en Corrección Masiva</div>
+            <div id="cm-error-text" class="mt-0.5 break-words"></div>
+          </div>
+          <button type="button" onclick="clearCmError()" class="text-rose-500 hover:text-rose-800 font-bold cursor-pointer">×</button>
+        </div>
+
         <!-- PASO 1 Y PASO 2 -->
         <div id="cm-setup-panel" class="space-y-6">
           <!-- PASO 1: TIPO DE REGISTRO (OBLIGATORIO) -->
@@ -1298,8 +1308,8 @@
             class="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-extrabold transition cursor-pointer">
             Cancelar
           </button>
-          <button type="button" id="btn-cm-confirmar" onclick="confirmarCorreccionMasiva()" disabled
-            class="hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-pt-green hover:bg-pt-greenHover disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-extrabold shadow-sm transition cursor-pointer">
+          <button type="button" id="btn-cm-confirmar" onclick="confirmarCorreccionMasiva()"
+            class="hidden inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-pt-green hover:bg-pt-greenHover text-white text-xs sm:text-sm font-extrabold shadow-sm transition cursor-pointer">
             <i data-lucide="check-check" class="w-4 h-4"></i>
             <span id="btn-cm-confirmar-text">Confirmar y Actualizar 0 Registros</span>
           </button>
@@ -2809,8 +2819,21 @@
       }
     }
 
+    function showCmError(msg) {
+      const box = document.getElementById('cm-error-banner');
+      const txt = document.getElementById('cm-error-text');
+      if (txt) txt.textContent = msg || 'Ocurrió un error inesperado.';
+      if (box) box.classList.remove('hidden');
+    }
+
+    function clearCmError() {
+      const box = document.getElementById('cm-error-banner');
+      if (box) box.classList.add('hidden');
+    }
+
     function openCorreccionMasivaModal(preselectTipo = '') {
       cmState = { tipo: '', file: null, previewData: null, selectedIndices: new Set(), busy: false };
+      clearCmError();
 
       const modal = document.getElementById('modal-correccion-masiva');
       const targetBadge = document.getElementById('cm-target-badge');
@@ -2884,6 +2907,7 @@
     }
 
     function resetCmToSetup() {
+      clearCmError();
       cmState.previewData = null;
       cmState.selectedIndices = new Set();
       document.getElementById('cm-setup-panel').classList.remove('hidden');
@@ -2968,6 +2992,7 @@
 
     async function analizarCorreccionMasiva() {
       if (!cmState.tipo || !cmState.file || cmState.busy) return;
+      clearCmError();
       cmState.busy = true;
       const btn = document.getElementById('btn-cm-analizar');
       const txt = document.getElementById('btn-cm-analizar-text');
@@ -2985,18 +3010,24 @@
           body: formData
         });
         if (res.status === 401) { window.location.href = '/login'; return; }
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || 'Error al analizar el archivo Excel.');
+        let data = {};
+        try { data = await res.json(); } catch { data = {}; }
+        if (!res.ok) throw new Error(data.detail || `Error al analizar el archivo Excel (HTTP ${res.status}).`);
 
+        cmState.busy = false;
         cmState.previewData = data;
         cmState.selectedIndices = new Set((data.cambios || []).map((_, idx) => idx));
         renderCmPreview(data);
       } catch (err) {
+        showCmError(err.message);
         showToast(err.message, 'error');
       } finally {
         cmState.busy = false;
         txt.textContent = 'Analizar Cambios (Sin guardar aún)';
         syncCmAnalyzeButton();
+        if (cmState.previewData) {
+          updateCmConfirmButton();
+        }
       }
     }
 
@@ -3100,15 +3131,47 @@
       updateCmConfirmButton();
     }
 
+    function getCheckedCmIndices() {
+      const cbs = document.querySelectorAll('.cm-row-cb');
+      if (cbs.length > 0) {
+        const checked = [];
+        cbs.forEach(cb => {
+          if (cb.checked) {
+            const idx = Number(cb.getAttribute('data-idx'));
+            if (!Number.isNaN(idx)) checked.push(idx);
+          }
+        });
+        cmState.selectedIndices = new Set(checked);
+        return checked;
+      }
+      return Array.from(cmState.selectedIndices).sort((a, b) => a - b);
+    }
+
     function updateCmConfirmButton() {
       const total = (cmState.previewData?.cambios || []).length;
-      const selCount = cmState.selectedIndices.size;
+      const checkedIndices = getCheckedCmIndices();
+      const selCount = checkedIndices.length;
       const btn = document.getElementById('btn-cm-confirmar');
       const txt = document.getElementById('btn-cm-confirmar-text');
       const info = document.getElementById('cm-footer-selection-info');
 
-      if (btn) btn.disabled = cmState.busy || selCount === 0;
-      if (txt) txt.textContent = `Confirmar y Actualizar ${selCount} Registro${selCount === 1 ? '' : 's'}`;
+      if (btn) {
+        const shouldDisable = cmState.busy || selCount === 0;
+        if (shouldDisable) {
+          btn.disabled = true;
+          btn.setAttribute('disabled', 'disabled');
+          btn.classList.add('opacity-50', 'cursor-not-allowed');
+          btn.classList.remove('cursor-pointer');
+        } else {
+          btn.disabled = false;
+          btn.removeAttribute('disabled');
+          btn.classList.remove('opacity-50', 'opacity-45', 'pointer-events-none', 'cursor-not-allowed');
+          btn.classList.add('cursor-pointer');
+        }
+      }
+      if (txt && !cmState.busy) {
+        txt.textContent = `Confirmar y Actualizar ${selCount} Registro${selCount === 1 ? '' : 's'}`;
+      }
       if (info) {
         info.textContent = total > 0
           ? `${selCount} de ${total} registro(s) con cambios seleccionados para actualizar.`
@@ -3117,19 +3180,27 @@
     }
 
     async function confirmarCorreccionMasiva() {
-      if (!cmState.previewData || cmState.selectedIndices.size === 0 || cmState.busy) return;
+      const checkedIndices = getCheckedCmIndices();
+      if (!cmState.previewData || checkedIndices.length === 0 || cmState.busy) return;
+      clearCmError();
       cmState.busy = true;
       const btn = document.getElementById('btn-cm-confirmar');
       const txt = document.getElementById('btn-cm-confirmar-text');
-      btn.disabled = true;
-      txt.textContent = 'Actualizando base de datos...';
+      if (btn) {
+        btn.disabled = true;
+        btn.setAttribute('disabled', 'disabled');
+        btn.classList.add('opacity-50', 'cursor-not-allowed');
+      }
+      if (txt) txt.textContent = 'Guardando...';
 
       const cambios = cmState.previewData.cambios || [];
-      const registros = Array.from(cmState.selectedIndices)
-        .sort((a, b) => a - b)
-        .map(idx => ({
-          id: cambios[idx].id,
-          despues: cambios[idx].despues
+      const registros = checkedIndices
+        .map(idx => cambios[idx])
+        .filter(Boolean)
+        .map(item => ({
+          id: item.id,
+          ...(item.despues || {}),
+          despues: item.despues || {}
         }));
 
       try {
@@ -3143,16 +3214,21 @@
           })
         });
         if (res.status === 401) { window.location.href = '/login'; return; }
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || 'Error al aplicar la corrección masiva.');
+        let data = {};
+        try { data = await res.json(); } catch { data = {}; }
+        if (!res.ok) {
+          throw new Error(data.detail || `Error al aplicar la corrección masiva (HTTP ${res.status}).`);
+        }
 
-        showToast(data.mensaje || `${data.actualizados} registros actualizados.`, 'success');
+        const destino = isDemoMode ? 'Modo Demo' : 'Supabase';
+        showToast(data.mensaje || `✓ ${data.actualizados} registros actualizados en ${destino}`, 'success');
         closeCorreccionMasivaModal();
         await loadDashboard();
         if (currentSection === 'database') {
           await loadDatabaseTable();
         }
       } catch (err) {
+        showCmError(err.message);
         showToast(err.message, 'error');
       } finally {
         cmState.busy = false;

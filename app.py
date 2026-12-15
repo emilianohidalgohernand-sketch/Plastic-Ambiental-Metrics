@@ -66,16 +66,27 @@ app.add_middleware(
 def get_sanitized_supabase_credentials() -> Tuple[str, str]:
     url = (os.getenv("SUPABASE_URL") or "").strip().strip('"').strip("'")
     key = (
-        os.getenv("SUPABASE_KEY")
-        or os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+        os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+        or os.getenv("SUPABASE_KEY")
         or os.getenv("SUPABASE_PUBLISHABLE_KEY")
         or ""
     ).strip().strip('"').strip("'")
     return url, key
 
 
+def get_sanitized_supabase_admin_key() -> str:
+    return (
+        os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+        or os.getenv("SUPABASE_KEY")
+        or os.getenv("SUPABASE_PUBLISHABLE_KEY")
+        or ""
+    ).strip().strip('"').strip("'")
+
+
 supabase_url, supabase_key = get_sanitized_supabase_credentials()
+supabase_admin_key = get_sanitized_supabase_admin_key()
 supabase_client: Optional[Client] = None
+supabase_admin_client: Optional[Client] = None
 if supabase_url and supabase_key:
     try:
         supabase_client = create_client(
@@ -83,6 +94,14 @@ if supabase_url and supabase_key:
             supabase_key,
             options=ClientOptions(postgrest_client_timeout=10),
         )
+        if supabase_admin_key and supabase_admin_key != supabase_key:
+            supabase_admin_client = create_client(
+                supabase_url,
+                supabase_admin_key,
+                options=ClientOptions(postgrest_client_timeout=10),
+            )
+        else:
+            supabase_admin_client = supabase_client
         print(f"[SUPABASE] Cliente inicializado con éxito: {supabase_url}")
     except Exception as e:
         print(f"[AVISO] No se pudo inicializar cliente Supabase: {e}")
@@ -231,8 +250,9 @@ class StorageManager:
     y almacén 100% aislado en memoria para Modo Demo Excel.
     """
 
-    def __init__(self, client: Optional[Client]):
+    def __init__(self, client: Optional[Client], admin_client: Optional[Client] = None):
         self.client = client
+        self.admin_client = admin_client or client
         self.local_file = Path(tempfile.gettempdir()) / "plastic_trade_v2_local_store.json"
         self.supabase_tables_ready: Dict[str, bool] = {
             "entradas_ambientales": False,
@@ -525,11 +545,35 @@ class StorageManager:
             raise ValueError(f"Tabla no soportada para actualización: {table_name}")
 
         whitelist = allowed_cols[table_name]
+        numeric_cols = {
+            "cantidad",
+            "co2_sin_emitir_ec",
+            "arboles_sin_talar_cono",
+            "energia_kwh_cono",
+            "agua_litros_cono",
+            "combustible_litros_cono",
+            "peso_unitario_kg",
+            "piezas",
+            "total_kg",
+            "ton_co2_ec",
+            "ton_co2_sec",
+            "ton_co2_sin_emitir",
+        }
         sanitized: List[Tuple[int, Dict[str, Any]]] = []
         for item in updates:
+            if "id" not in item or item["id"] is None:
+                continue
             rec_id = int(item["id"])
-            raw_after = item.get("despues") or {}
-            payload = {k: v for k, v in raw_after.items() if k in whitelist}
+            # Soporta tanto {id, despues: {...}} como {id, cantidad: ..., ...}
+            source_dict = item.get("despues") if isinstance(item.get("despues"), dict) else item
+            payload: Dict[str, Any] = {}
+            for k, v in source_dict.items():
+                if k not in whitelist or v is None:
+                    continue
+                if k in numeric_cols:
+                    payload[k] = float(v)
+                else:
+                    payload[k] = str(v)
             if payload:
                 sanitized.append((rec_id, payload))
 
@@ -537,7 +581,7 @@ class StorageManager:
             storage_used = "demo" if demo else (
                 "supabase" if (self.client and self.supabase_tables_ready.get(table_name)) else "local_fallback"
             )
-            return {"actualizados": 0, "errores": [], "storage": storage_used}
+            return {"actualizados": 0, "errores": ["No se encontraron columnas válidas para actualizar."], "storage": storage_used}
 
         if demo:
             by_id = {int(r.get("id", -1)): r for r in self.demo_data.get(table_name, [])}
@@ -555,13 +599,19 @@ class StorageManager:
         if self.client and not self.supabase_tables_ready.get(table_name):
             self.check_supabase_tables()
 
-        if self.client and self.supabase_tables_ready.get(table_name):
+        write_client = self.admin_client or self.client
+        if write_client and self.supabase_tables_ready.get(table_name):
             updated = 0
             errores = []
             for rec_id, payload in sanitized:
                 try:
-                    self.client.table(table_name).update(payload).eq("id", rec_id).execute()
-                    updated += 1
+                    res = write_client.table(table_name).update(payload).eq("id", rec_id).execute()
+                    if res.data is not None and len(res.data) == 0:
+                        errores.append(
+                            f"ID {rec_id}: 0 filas afectadas en Supabase (verifique políticas RLS o SUPABASE_SERVICE_ROLE_KEY)."
+                        )
+                    else:
+                        updated += 1
                 except Exception as e:
                     errores.append(f"ID {rec_id}: {str(e)}")
             return {"actualizados": updated, "errores": errores, "storage": "supabase"}
@@ -582,7 +632,7 @@ class StorageManager:
         return {"actualizados": updated, "errores": errores, "storage": "local_fallback"}
 
 
-storage = StorageManager(supabase_client)
+storage = StorageManager(supabase_client, supabase_admin_client)
 
 
 # ==========================================
@@ -1806,14 +1856,9 @@ async def correccion_masiva_preview(
     }
 
 
-class CorreccionRegistroItem(BaseModel):
-    id: int
-    despues: Dict[str, Any]
-
-
 class CorreccionAplicarRequest(BaseModel):
     tipo: str
-    registros: List[CorreccionRegistroItem]
+    registros: List[Dict[str, Any]]
     demo: bool = False
 
 
@@ -1826,18 +1871,24 @@ async def correccion_masiva_aplicar(req: CorreccionAplicarRequest):
         raise HTTPException(status_code=400, detail="No se recibieron registros seleccionados para actualizar.")
 
     table_name = "entradas_ambientales" if tipo_clean == "entradas" else "salidas_ambientales"
-    updates_payload = [{"id": r.id, "despues": r.despues} for r in req.registros]
-    res = storage.update_records(table_name, updates_payload, demo=req.demo)
+    res = storage.update_records(table_name, req.registros, demo=req.demo)
     actualizados = res["actualizados"]
+    errores = res["errores"]
+    if actualizados == 0 and errores:
+        raise HTTPException(
+            status_code=400,
+            detail=f"No se pudo actualizar ningún registro: {' | '.join(errores[:3])}",
+        )
+    destino = "Modo Demo" if req.demo else ("Supabase" if res["storage"] == "supabase" else "respaldo local")
     return {
         "success": True,
         "tipo": tipo_clean,
         "tabla": table_name,
         "actualizados": actualizados,
-        "errores": res["errores"],
+        "errores": errores,
         "storage": res["storage"],
         "demo": req.demo,
-        "mensaje": f"Corrección masiva completada: {actualizados} registros actualizados exitosamente.",
+        "mensaje": f"✓ {actualizados} registro{'s' if actualizados != 1 else ''} actualizado{'s' if actualizados != 1 else ''} en {destino}",
     }
 
 
